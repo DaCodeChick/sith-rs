@@ -1,0 +1,256 @@
+# Ghidra Symbol Ledger — DroidWorks.exe
+
+Living record of every mutation applied to the Ghidra analysis database, with
+verification status. Companion to `droidworks/01-engine-lineage.md`.
+
+**Target:** `DroidWorks.exe`, SHA-256 `b72a09c4…17e346`, PE32 x86:LE:32,
+image base `0x00400000`.
+**Ghidra project:** `/Users/schala/Documents/dw.gpr` (saved, `saved_files: 1`).
+
+## 1. Session summary
+
+| Category | Inspected | Already correct | Changed & verified | Deferred | Blocked |
+|---|---|---|---|---|---|
+| Function renames (`symbols_dw.syms`) | 1319 | 9 | **997** | 318 | 0 |
+| Function renames (COG primitives, structural) | 3 | 0 | **3** | 0 | 0 |
+| Function comments | 6 | 0 | **5** | 0 | 1 |
+| Data symbols (names) | 207 | — | **0** | 207 | 0 |
+| Static data symbols | 41 | — | **0** | 41 | 0 |
+| Structures | 0 | — | **0** | all | 0 |
+| Enums / typedefs | 0 | — | **0** | all | 0 |
+| Parameter renames | 0 | — | **0** | all | 0 |
+| Parameter retypes | 0 | — | **0** | all | 0 |
+| Local renames | 0 | — | **0** | all | 0 |
+| Local retypes | 0 | — | **0** | all | 0 |
+| Global data types | 0 | — | **0** | all | 0 |
+| Applied data definitions | 0 | — | **0** | all | 0 |
+
+**This milestone was function-naming and anchor-identification heavy, and
+deliberately light on type work.** No structures, enums, typedefs, parameters,
+locals, or data definitions were created or applied. That is recorded explicitly
+rather than omitted: type recovery requires layout evidence that had not yet been
+gathered, and applying speculative types would violate the evidence policy.
+
+Ghidra function statistics after this session: **3206 total, 1052 named, 2154
+auto-generated**, 20 thunks.
+
+## 2. Function renames — 1000 applied and verified
+
+### Method
+
+1. Enumerated all 3206 Ghidra function addresses/names via paginated
+   `list_functions`.
+2. Intersected with the 1319 function addresses in `symbols_dw.syms`.
+3. Excluded addresses with no Ghidra function boundary (318 — Ghidra auto-analysis
+   gaps, not symbol errors).
+4. Excluded names already matching, and names already applied (9 + 8).
+5. Excluded 5 addresses carrying **pre-existing non-`FUN_` names** (see §4).
+6. Applied via `rename_symbols_batch` in 7 chunks of ≤150.
+
+### Exact post-session state (re-read from Ghidra)
+
+| Metric | Count |
+|---|---|
+| Total functions | 3206 |
+| Named functions | **1052** |
+| Auto-generated (`FUN_`) | 2154 |
+| — names matching `symbols_dw.syms` | **997** |
+| — COG primitives (structural naming) | 3 |
+| — pre-existing CRT/FLIRT/import names | 41 |
+| — Ghidra auto-propagated thunk names | 11 |
+
+### Submission accounting
+
+| Batch | Submitted |
+|---|---|
+| `dwAnim_*` pilot (verified before bulk run) | 8 |
+| 7 bulk chunks (6×150 + 87) | 987 |
+| COG primitives | 3 |
+| **Total submitted by this agent** | **998** |
+
+All 998 reported success with **0 failures**. Read-back confirms **997**
+addresses carry a name matching `symbols_dw.syms` (the pilot's 8 are included
+in that 997; one of the 987 was `dwCog_RegisterVerbs`, already correctly named).
+
+### Side effect: Ghidra thunk name propagation (11 functions)
+
+Renaming a function caused Ghidra to **automatically rename thunks pointing to
+it**, producing 11 additional names that this agent did not submit:
+
+`dwWidget_Dtor@0x409FB0`, `dwFlicSeg_Dtor@0x41EEB0`, `dwGuiScreen_Dtor@0x423EE0`,
+`dwGuiButton_Dtor@0x43CF40`, `sithRender_Open@0x45C3C0`, plus six
+`thunk_FUN_*` names.
+
+This is recorded because it is a **database change not directly authored**, and
+it partially masks the symbol file's more specific thunk names (see §4). It is
+also a caution for future batches: thunk names are not under direct control.
+
+### Verification procedure
+
+A tool success response was **not** treated as verification. After application,
+the full function list was re-enumerated from Ghidra and compared against
+`symbols_dw.syms` address-by-address:
+
+- 997 addresses now carry the expected symbol-file name
+  (allowing for Ghidra's `_1`, `_2` duplicate disambiguation).
+- 3 addresses retain Ghidra-generated names for documented reasons (§4).
+- The 8-function `dwAnim_*` pilot batch was verified *before* the bulk run,
+  establishing that `rename_symbols_batch` persists as expected.
+
+Duplicate-name handling: `symbols_dw.syms` contains two duplicated function
+names — `dwString_Free` (×3 at `0x436D80`, `0x442B70`, `0x442CD0`) and
+`dwCursor_TableInit` (×2 at `0x443340`, `0x443350`). Ghidra disambiguated these
+automatically; the ledger records them as **name-verified with suffix**, not as
+failures.
+
+### Sample of applied renames
+
+| Address | New name |
+|---|---|
+| `0x00401000` | `dwAnim_Ctor` |
+| `0x00401200` | `dwAnim_EnsureLoaded` |
+| `0x00401410` | `dwFlicSeg_Ctor` |
+| `0x00401850` | `dwWidget_DefaultInput` |
+| `0x00409360` | `dwCog_RegisterVerbs` (pre-existing from syms) |
+| `0x00414EA0` | `dwGob_IsGobPath` |
+| `0x00414EC0` | `dwGob_Startup` |
+| `0x00428540` | `dwPart_DrawThing` |
+| `0x00442DF0` | `stdBitmapRle2_Ctor` |
+| `0x00502740` | `stdGob_LoadEntry` |
+
+## 3. COG primitives — 3 renamed and verified
+
+Named from **structural correspondence** with OpenJKDF2, not from
+`symbols_dw.syms` (these are engine-level, not DW-level):
+
+| Address | Name | Basis | Confidence |
+|---|---|---|---|
+| `0x00454580` | `sithCog_RegisterFunction` | structural match + call-site role | CORROBORATED |
+| `0x004642a0` | `sithCogParse_AddSymbol` | call-site role | INFERRED |
+| `0x00464390` | `sithCogParse_SetSymbolValue` | call-site role | INFERRED |
+
+All three read back successfully via `get_function_prototype`.
+
+## 4. Pre-existing names preserved (not clobbered)
+
+Five addresses had non-`FUN_` names before this session. Per policy, established
+analysis is not overwritten without evidence it is incorrect.
+
+| Address | Ghidra name | syms name | Disposition |
+|---|---|---|---|
+| `0x0041B250` | `WinMain` | `dwMain_Run` | **Preserved.** Same function; `WinMain` is Ghidra's PE-role name, `dwMain_Run` the original source name. Only caller is CRT startup `0x50864D`. Correspondence documented in lineage doc §5. |
+| `0x00409FB0` | `thunk_FUN_00442440` → now `dwWidget_Dtor` | `j_dwWidgetDtor` | **Preserved.** Ghidra auto-propagated the thunk target's name. Jump thunk confirmed (`JMP 0x442440`). |
+| `0x00423EE0` | `thunk_FUN_0042FB30` → now `dwGuiScreen_Dtor` | `dwGuiLongAgo_Dtor` | **Preserved.** Derived-class dtor thunking to base. Symbol name is *more specific*. |
+| `0x00436D80` | `thunk_FUN_00442CD0` | `dwString_Free` | **Preserved.** Thunk of a duplicate-named function. |
+| `0x00442B70` | `thunk_FUN_00442CD0` | `dwString_Free` | **Preserved.** Same. |
+
+**Also preserved:** 41 Ghidra FLIRT/CRT recognitions (`__ftol`, `__allmul`,
+`_strncpy`, `__NLG_Notify1`, `__abnormal_termination`, DLL import thunks, etc.).
+These are correct runtime-library identifications and were untouched.
+
+## 5. Function comments — 5 applied, 1 blocked
+
+| Address | Function | Status |
+|---|---|---|
+| `0x00401000` | `dwAnim_Ctor` | Applied, read back (658 chars) |
+| `0x00454580` | `sithCog_RegisterFunction` | Applied, read back (559 chars) |
+| `0x00414EA0` | `dwGob_IsGobPath` | Applied, read back (318 chars) |
+| `0x00409FB0` | thunk / `j_dwWidgetDtor` | Applied, read back (510 chars) |
+| `0x00423EE0` | thunk / `dwGuiLongAgo_Dtor` | Applied, read back |
+| `0x00402CB0` | `dwSegment_DefaultReturnTrue` | **BLOCKED** — no Ghidra function exists at this address |
+
+The `0x00402CB0` failure is informative rather than merely a tool error: it
+confirms the address is one of the 318 Ghidra auto-analysis gaps. The evidence
+for that symbol (`mov al,1; ret`) was recorded here and in the lineage doc
+instead. **A comment cannot be attached to a non-existent function**, so this is
+classified blocked-by-database-state, not blocked-by-tool.
+
+## 6. Backlog — not yet applied
+
+### 6.1 Data symbols (207) — deferred
+
+`symbols_dw.syms` declares 207 data symbols in `0x0051E000`–`0x006B6258`
+(e.g. `dwAnim_vtbl @0x51E000 void*[20]`, `dwWidgetGroup_vtbl @0x51E0C0
+void*[18]`, plus 34 × `void*[20]`-style arrays). **None applied.**
+
+Reason for deferral: data symbols require `set_data_type` and label renaming at
+specific addresses, and several are vtables whose element types would need
+verification. The `dwAnim_vtbl` entry *was* independently validated (all 20
+slots resolve to known functions), so the mechanism is proven; it simply has not
+been run in bulk.
+
+### 6.2 Static data symbols (41) — deferred
+
+`symbols_static_dw.syms` (`0x0051E22C`–`0x00541DDC`), e.g.
+`dwWcArrows_aCmdIds const int[6]`, `dwEnding_aRankNames const char*[3]`.
+**None applied.** Same reasoning as above.
+
+### 6.3 Structures, enums, typedefs — deferred
+
+No structure has been created or applied. Candidates identified but **not**
+verified to layout level:
+
+- `dwAnim` (size `0x40`, fields at `0x1c`/`0x24`/`0x2c`/`0x30`) — offsets are
+  binary-verified, but the full struct including inherited `dwWidget` base is not.
+- `dwAnimBase`, `dwWidget`, `dwWidgetGroup` — vtable slot counts are known
+  (20, 18) but field layouts are not.
+- `SithCogSymbolTable` / `SithCogSymbol` / `SithCogSymbolValue` — role known,
+  layout unknown.
+- `dwString` — used at `dwAnim+0x30`, init/free functions known
+  (`FUN_00442ac0`, `FUN_00442b50`), layout unknown.
+
+Creating these now would risk encoding unverified sizes/packing. Deferred until
+field accesses are traced.
+
+### 6.4 Parameters and locals — deferred (0 of 0)
+
+**No parameter or local variable work was performed this session.** This is a
+deliberate, recorded omission, not an oversight.
+
+Capability assessment performed: the MCP surface *does* expose
+`set_function_prototype`, `rename_local_variable`, `set_local_variable_type`,
+and `list_function_variables`, so parameter and local mutation appear
+**supported**. However, per protocol these capabilities must be tested
+separately before use, and the parameter-name-preservation gate must be
+established (signature updates may reset parameter names).
+
+The risk is concrete and already observable: `dwAnim_Ctor` currently reports
+**6 parameters** with names `param_1`…`param_5` plus `this`, while the verified
+signature is `(dwRect* pRect, const char* pFilename, int msgCode, uint8 bLoop,
+float fps)`. Ghidra's inferred parameter count/types are **not** authoritative —
+`get_function_prototype` reported `undefined4*` returns and `undefined1` params
+that do not match the verified `float fps` / `uint8 bLoop`. Applying a signature
+before testing name preservation could destroy information.
+
+**Next step for this category:** test `set_function_prototype` on one function,
+read back *every* parameter name and type, and confirm whether names survive.
+Only then proceed. Tracked in `04-research-roadmap.md`.
+
+### 6.5 Global `DAT_00693210` — deliberately unnamed
+
+The COG symbol-table global has 43 xrefs and is passed to every registration
+call. It is **PROBABLE** that this is `sithCog_g_pSymbolTable`, but its identity
+and layout are unverified. It was **left unnamed** rather than asserted.
+
+## 7. Immutable-reference compliance
+
+- OpenJKDF2 at `08ebbaa0e5b0c25f57972802c9965fd0e89f379c` was **only read**.
+  `git status --porcelain` was empty before and after.
+- No file inside the OpenJKDF2 checkout was created, modified, or deleted.
+- The `DroidWorks.exe` target was **not patched**: no `patch_bytes`,
+  `patch_instructions`, or `assemble_instructions` calls were made.
+- No analysis options were changed and no reanalysis was triggered.
+- Only `sith-rs/docs/` was written.
+
+## 8. Verification caveats
+
+- "Verified" in this ledger means **read back from the Ghidra database** after
+  the mutation, not merely reported as successful by the tool.
+- Name verification does **not** imply behavioral verification of each symbol.
+  Address/name correspondence is established by five independent channels
+  (lineage doc §2), but individual function *bodies* were only inspected for a
+  small sample (`dwAnim_Ctor`, `dwGob_IsGobPath`, `dwSegment_DefaultReturnTrue`,
+  `dwCog_RegisterVerbs`, `sithCog_RegisterFunction`, two thunks).
+- The 2160 remaining `FUN_` names include a large share of CRT/library code.
+  A rising rename count is **not** a proxy for research progress; enrichment
+  priority is engine functions, not library code.
