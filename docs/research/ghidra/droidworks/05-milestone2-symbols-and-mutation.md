@@ -701,3 +701,191 @@ decompilation.
 2. `dwAnim_Ctor` spurious 7th parameter from `self` → repaired to 6.
 
 Both were caught by read-back, not by tool success messages.
+
+---
+
+# COG execution recovered
+
+**Status:** the interpreter has been **located and characterised** from binary evidence.
+Verified 2026-12-12.
+
+## 18. Correcting the earlier negative finding
+
+§12.6 recorded that no dispatcher had been found and noted the `sithCog.c` region
+(`0x451000`–`0x452900`) contained only small functions. **That negative result was about the wrong
+region.** The interpreter lives at `0x449FC0`–`0x44AD40`, in a module that is *not* `sithCog.c`.
+The instruction was to not assume the VM sits in a particular source module — that is exactly the
+error made here. The search only succeeded after abandoning address-region reasoning in favour of
+**string-anchored tracing**.
+
+### The method that worked
+
+DroidWorks embeds its own runtime diagnostics. Searching the string table for execution vocabulary
+turned up the VM's own trace messages, and their cross-references point straight at the code:
+
+| String | Address | Xref → |
+|---|---|---|
+| `"Cog %s: execution started.\n"` | `0x52A290` | `0x44A138` → `FUN_0044A0E0` |
+| `"Cog %s: Returned from depth %d.\n"` | `0x52A2AC` | `0x44A9E9` → `FUN_0044A9D0` |
+| `"--Cog %s: Message %d received and accepted for execution.\n"` | `0x52B640` | `0x452BA7` → `FUN_00452A60` |
+| `"…but ignored.  No handler.\n"` | `0x52B6B0` | `0x452B2A` → `FUN_00452A60` |
+| `"…received but COG is paused.\n"` | `0x52B67C` | `0x452B47` → `FUN_00452A60` |
+
+A further 71 cog/message/stack-related strings were present, including the console verbs
+`cogpause`, `cogstatus`, `coglist`, `cogtrace` (`0x52CFCC`–`0x52D030`) and
+`"Cog #%d: Name:%s  Script %s\n"` (`0x52BA00`).
+
+> **Reusable technique:** the binary's own debug strings are a far better search anchor than
+> region size or module naming. This should be the default first move for any "find the VM/dispatcher"
+> question in this codebase.
+
+## 19. The dispatch loop — `sithCog_RunOpcodeLoop` @ `0x449FC0`
+
+```c
+param_1[3] = 1;                      /* state = running */
+do {
+    opcode = sithCog_FetchOpcode(param_1);
+    switch (opcode) {
+    case 0:      break;                                  /* terminate loop */
+    case 1,2,3:  sithCog_Op_PushTyped(param_1, opcode);  break;
+    case 4:      FUN_0044AB80(param_1);                  break;
+    case 5:      FUN_0044A970(param_1);                  break;
+    case 6:      FUN_0044AC20(param_1);                  break;
+    case 7:      FUN_0044AA80(param_1);                  break;
+    case 0xD,0xE: FUN_0044ABC0(param_1, opcode);         break;
+    case 0x14..0x19: FUN_0044AC90(param_1, opcode);      break;
+    case 0x1A:   FUN_0044AB30(param_1);                  break;
+    case 0x1B:   FUN_0044AB00(param_1);                  break;
+    case 0x1C:   FUN_0044AB60(param_1);                  break;
+    case 0x1D:   FUN_0044A9D0(param_1);                  break;  /* "Returned from depth" */
+    case 0x1F:   FUN_0044AAD0(param_1);
+    default:     sithCog_Op_ArithAndCompare(param_1, opcode);
+    }
+} while (param_1[3] == 1);
+```
+
+It **is** a switch-based interpreter; the earlier "not a classic bytecode switch" note was wrong.
+
+### Execution state
+
+`param_1` is the **cog instance**. Confirmed instance offsets:
+
+| Offset | Role | Evidence |
+|---|---|---|
+| `0x00` | pointer to the script/program record | `*param_1` dereferenced for `+0x24`, `+0x28` |
+| `0x10` | **program counter** (dword index) | read/written by `sithCog_FetchOpcode` |
+| `0x0C` | execution state (observed 0, 1, 4) | tested in loop condition and entry function |
+| `0x98` | **value stack base** | `sithCog_PushValue` |
+| `0x498` | **stack depth counter** | `sithCog_PushValue` |
+| `0x49C` | instance name (`char*`) | trace strings print it |
+
+Instance size `0x1DB8` (7608 B) matches the allocation in `FUN_00452D90`
+(`"Memory alloc failure initializing COGs."`).
+
+## 20. Instruction encoding — `sithCog_FetchOpcode` @ `0x44A820`
+
+```c
+if ((uint)param_1[4] < *(int *)(*param_1 + 0x28) - 1U) {
+    iVar2 = param_1[4] + 1;
+    value = *(uint32 *)(*(int *)(*param_1 + 0x24) - 4 + iVar2 * 4);
+    param_1[4] = iVar2;
+    return value;
+}
+return 0x1D;
+```
+
+`base - 4 + (PC+1)*4` simplifies to `base + PC*4`, so:
+
+- The program is an **array of 4-byte dwords**; `script+0x24` is the base, `script+0x28` the count.
+- One dword is fetched per step; **the whole dword is the opcode** (no separate operand field is
+  consumed by the fetch).
+- Operands are fetched by the *handlers* with a further `sithCog_FetchOpcode` call.
+- Running past the end yields sentinel `0x1D`, the same opcode the real `Return` uses.
+
+## 21. Value representation and stack
+
+`sithCog_PushValue` @ `0x44A710`:
+
+```c
+if (*(int *)(inst + 0x498) == 0x40) {                       /* depth == 64 */
+    FUN_00508A50(inst + 0x98, inst + 0xA8, 0x3F0);          /* memmove(base, base+16, 1008) */
+    *(int *)(inst + 0x498) -= 1;
+}
+entry = (uint32 *)(inst + 0x98) + depth * 4;                /* 16-byte slot */
+copy 4 dwords from the source value;
+*(int *)(inst + 0x498) += 1;
+```
+
+- Stack entries are **16 bytes**, the same shape as `SithCogSymbolValue`
+  (`{int type; void *value; …}`) — the COG tagged-value layout is used for both symbols and stack.
+- Capacity **64 entries** (64 × 16 = 1024 = `0x400`).
+- **On overflow the oldest entry is evicted**, not trapped: `memmove` shifts entries 1…63 down and
+  decrements depth, so the new value lands in slot 63. This is a deliberate sliding-window behaviour,
+  not an error path — worth flagging for any reimplementation.
+
+### Tagged-value types
+
+`sithCog_PopValueAsFloat` @ `0x44A1E0` peeks the top, resolves it, then dispatches on the tag:
+
+```c
+if (type == 3) return value;          /* int  — used raw            */
+if (type == 2) return (float)value;   /* float — converted          */
+return NULL;                          /* other types unsupported here */
+```
+
+**VERIFIED:** `2 = float`, `3 = int`. Type `1` is produced by opcode 3 but its meaning is **UNKNOWN**.
+
+## 22. Decoded opcode semantics
+
+From `sithCog_Op_ArithAndCompare` @ `0x44AD40`, which pops two operands
+(`fVar1` = first/top popped, `local_c` = second/deeper popped) and pushes the result:
+
+| Opcode | Semantics | Result type |
+|---|---|---|
+| `0x08` | `fVar1 + local_c` (ADD) | float |
+| `0x09` | `local_c - fVar1` (SUB) | float |
+| `0x0A` | `fVar1 * local_c` (MUL) | float |
+| `0x0B` | `local_c / fVar1` (DIV), yields `0.0` when divisor is `0.0` | float |
+| `0x0C` | conversion via `FUN_00508DAA` | float |
+| `0x0F`–`0x13` | comparisons | **int** |
+| `0x01`–`0x03` | push a typed constant; each consumes one operand dword | maps opcode 1→3, 2→2, 3→1 |
+| `0x00` | terminates the dispatch loop | — |
+| `0x1D` | return / unwind (prints `"Returned from depth %d."`) | — |
+
+The comparison results are the detail that pins the typing down: they set type `3` and store either
+`0.0` or `1.4013e-45`. `1.4013e-45` is the smallest denormal float, i.e. the **bit pattern `0x00000001`**
+reinterpreted as float. So comparisons return integer `0`/`1`, typed as int — consistent with type 3
+being `int` in the pop path.
+
+**Caution recorded deliberately:** the comparison operand order (`0x0F`–`0x13`) is *not* fully
+resolved. Whether a given case means "deeper > top" or "top > deeper" depends on stack order
+conventions I have not independently confirmed, and guessing would produce confidently wrong
+operator mappings. Arithmetic (`0x08`–`0x0C`) is unambiguous and is reported as such.
+
+Opcodes `0x04`–`0x07`, `0x0D`, `0x0E`, `0x14`–`0x1C`, `0x1F` have identified handlers but
+**unrecovered semantics**; they are left unnamed rather than labelled by guesswork.
+
+## 23. Ghidra mutations applied this pass
+
+| Item | Address | Action | Verified |
+|---|---|---|---|
+| `sithCog_RunOpcodeLoop` | `0x449FC0` | renamed | yes |
+| `sithCog_FetchOpcode` | `0x44A820` | renamed | yes |
+| `sithCog_PushValue` | `0x44A710` | renamed | yes |
+| `sithCog_Op_PushTyped` | `0x44AA20` | renamed | yes |
+| `sithCog_PopValueAsFloat` | `0x44A1E0` | renamed | yes |
+| `sithCog_Op_ArithAndCompare` | `0x44AD40` | renamed | yes |
+| `SithCogOpcode` enum | — | created, 21 values (all observed dispatch cases) | yes |
+| `SithCogValueType` enum | — | created (`1` unknown, `2` float, `3` int) | yes |
+| `SithCogExecState` enum | — | created (0, 1, 4 observed) | yes |
+
+## 24. Remaining COG work
+
+1. Message delivery path — `FUN_00452A60` (`0x452A60`–`0x452BD4`) holds the
+   "received / paused / no handler / delivered" logic and is not yet analysed.
+2. Execution entry — `FUN_0044A0E0` selects a handler from a 12-byte record table
+   (`*script + 0x34` / `+0x38`) and drives state transitions 0/1/4.
+3. Handler semantics for opcodes `0x04`–`0x07`, `0x0D`, `0x0E`, `0x14`–`0x1C`, `0x1F`.
+4. Native verb invocation from the VM — how a `type = 0` symbol's function pointer is reached.
+5. Suspension/resumption — the "COG is paused" path and the state machine.
+6. The script record layout (`script+0x24`, `+0x28`, `+0x34`, `+0x38`).
