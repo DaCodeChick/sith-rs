@@ -510,3 +510,120 @@ record), `local_10`, `local_4`. **Outstanding, not claimed.**
 `+0x0C` storage question; vtable extents; slots 6/7; the twelve constructor call sites; parameter and
 local audits for `dwSegment_Tick`, `dwSegment_Pop`, `dwSegment_Shutdown`, `dwMain_MainLoopTick`
 (which report no parameters, so may be non-applicable).
+
+---
+
+# Increment 4 — cue representation corrected; first derived class proven
+
+## 22. `dwSegmentCue` storage resolved from producer instructions (§1)
+
+The cue record is built at `0x4340BB`–`0x4340F3`:
+
+```asm
+PUSH 0x18                        ; 24 bytes
+CALL 0x00507AA0                  ; operator new
+LEA  ECX, [EAX + 0x8]            ; field base = object + 8
+MOV  EDX,[ESP+0x10]; MOV [ECX  ],EDX    ; +0x08 <- cueTime
+MOV  EDX,[ESP+0x14]; MOV [ECX+4],EDX    ; +0x0C <- cueCommand
+MOV  EDX,[ESP+0x18]; MOV [ECX+8],EDX    ; +0x10 <- local_42c
+MOV  EDX,[ESP+0x1C]; MOV [ECX+0xC],EDX  ; +0x14 <- local_428
+...
+MOV  ECX,[ESI]; MOV [EAX+4],ESI; MOV [EAX],ECX; MOV [ESI],EAX   ; list links +0x04/+0x00
+```
+
+**All four field stores are dword stores.** So `+0x0C` is a **4-byte field**, not an inline byte.
+Its low byte carries the command character (`MOV dword ptr [ECX+0xc], EDX` with `EDX` built by
+`CONCAT31(local_430._1_3_, *pcVar4)`, which **preserves the upper three bytes** from an
+indeterminate prior value), and the consumer reads only `(char)piVar7[3]`. The upper bytes are never
+read anywhere.
+
+The `+0x0C` question is therefore **resolved as a dword field with an indeterminate upper half**, not
+a `char` and not a command-string pointer. A command-string pointer is excluded: the value originates
+from dereferencing a single token character, not from copying a pointer.
+
+`replace_structure` applied and read back: **24 bytes, 6 components**, with
+`nCommand` documented as "low byte = command char; upper 3 bytes indeterminate" and
+`nArg1`/`nArg2` renamed **command-neutral** (previously over-claimed as `uX`/`uY`).
+
+## 23. `msg` local — BLOCKED, and the definition is inconsistent
+
+The local at `0x507090` is currently `WPARAM msg (Stack[-0x1c]:28)`. That is **internally
+inconsistent**: `WPARAM` is 4 bytes on this 32-bit target, yet the extent is 28 — the extent is
+correct for a Windows message structure while the type is not.
+
+Retype attempted with four materially different identifiers — `tagMSG`, `MSG`, `_MSG`, `tagPOINT`
+(the last as a parser control). **All returned "Data type not found".** The platform message
+structure is not resolvable by name in this database, even though the decompiler renders the local as
+`tagMSG`.
+
+**Not worked around.** Per the rule against substituting a semantically different type merely because
+the tool accepts it, no approximate size type was applied. The correct representation is known
+(28-byte message structure) but the named platform type is unavailable. **Recorded as blocked.**
+
+## 24. All twelve constructor call sites mapped (§3)
+
+| Call site | Containing function | Nature |
+|---|---|---|
+| `0x41B636` | `StartOpeningCutscenes` | creates the **application object** |
+| `0x402B6D` | `dwAnimSeg_Ctor` | **class-defining** — the base-ctor call |
+| `0x42F962` | `dwGuiScreen_Ctor` | **class-defining** — the base-ctor call |
+| `0x41A0B0`, `0x41A0EE` | `dw_Startup` | creates instances |
+| `0x42192E` | `dwGuiInGame_OnMessage` | creates an instance from a message handler |
+| `0x423C7B`, `0x423D13` | `dwGuiIntroSeg_Update` | creates instances |
+| `0x43150A`, `0x431551`, `0x43160F` | `dwGuiScreen_OnMessage` | creates instances from a message handler |
+| `0x4255C3` | `dwGuiOptions_OnMessage` | creates an instance from a message handler |
+
+**Twelve sites, eight functions, and only two class-defining constructors.** The task's caution was
+well placed: the other ten are **instance-creating callers**, and because four of them sit inside
+`OnMessage` handlers, segment construction here is a **transition mechanism**, not class definition.
+Counting call sites as classes would have been wrong.
+
+## 25. `dwAnimSeg` — inheritance PROVEN, not inferred
+
+```c
+undefined4 * __thiscall dwAnimSeg_Ctor(void *this, char *pszName, undefined4 param_2) {
+    dwSegment_Ctor(this);                       // <-- base ctor on the SAME object
+    *(int *)(this + 0x14) = param_2;
+    *(byte *)(this + 0x18) = 0;
+    *(byte *)(this + 0x19) = 0;
+    dwString_Ctor((void *)(this + 0x1c), pszName, 0);   // embedded dwString
+    *(int ***)this = dwAnimSeg_vtbl;            // vptr assigned LAST
+}
+```
+
+The base-constructor call on the same object is **direct evidence of the base relationship** — no
+inference from names, offsets or shared virtual targets was needed. Consequences:
+
+- **Derived fields:** `+0x14` (int), `+0x18` and `+0x19` (bytes), `+0x1C` (embedded `dwString`).
+- **The object extends well beyond the 20-byte base.** This confirms the base size finding is
+  base-specific: derived classes are larger, so the 20-byte app allocation is complete *for that
+  object* only.
+- **vptr assigned last**, after base construction and field init — the standard ordering.
+- Method set: `Ctor`, `DtorDelete`, `Dtor`, **`OnActivate`**, **`OnDeactivate`**, `Update`,
+  `KeyMsgHandler`. `OnActivate`/`OnDeactivate` are strong candidates for the base's shared no-op
+  slots 1 and 4 (`0x402CC0`), which would give those slots their first semantic names — **but this
+  is not yet verified against the vtable and remains a hypothesis.**
+
+`dwGuiScreen` is a larger class (`Ctor`, `DtorDelete`, `Dtor`, `LoadControls`, `LocalizeString`,
+`FlushTooltipDirty`, `CreateControl`, `CreateControl2`, `Draw`, `OnMessage`, `OnMouseMove`,
+`OnMouseDown`, `OnHover`). `dwGuiIntroSeg` exposes **only** `dwGuiIntroSeg_Update` — no constructor
+or destructor under that prefix, so its class relationship is **not established** and must not be
+assumed from the name.
+
+## 26. Enrichment ledger (increment 4)
+
+**Types:** `dwSegmentCue` **replaced/corrected** and read back (24 B, 6 components). Fields
+`nCommand`, `nArg1`, `nArg2` renamed to command-neutral semantics. **Types created: 0. Types applied
+to new sites: 0** — the corrected fields are not yet applied to any variable, because no variable
+currently holds a `dwSegmentCue`.
+**Locals named:** `cueArg1`, `cueArg2`, `bEof` (all read back). **`local_4` unresolved.**
+**Blocked:** the `msg` platform type (§23).
+**Outstanding:** `dwSegment_Tick`/`Pop`/`Shutdown`/`MainLoopTick` local audits; global type audit for
+the renamed stack/cue/dialog globals; `dwAnimSeg`/`dwGuiScreen` representations; vtable extents and
+slots 6/7; the ten instance-creating call sites' allocation sizes and consumers; the flag's external
+references at `0x41C1B1`/`0x42505D`.
+
+**Decompiler propagation vs semantic correctness:** the `dwSegment` field accesses proven in §18 are
+decompiler propagation of a type I created from the same constructor's stores — internally
+consistent, but not independently corroborated by a second source. The `+0x0C` dword finding in §22
+*is* independently established, from instruction widths.
