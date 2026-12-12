@@ -55,3 +55,4 @@ executable.** See the Immutable Reference Policy in the project brief.
 
 The OpenJKDF2 checkout was verified **clean** (`git status --porcelain` empty)
 at the recorded revision. No file in it was modified during this research.
+| [05-milestone2-symbols-and-mutation.md](droidworks/05-milestone2-symbols-and-mutation.md) | **Milestone 2 results:** function-name recovery to **1311/1319 (99.4%)**; a real analysis defect (false strings over code at `0x415130`/`0x415350`) diagnosed and corrected, recovering 9 `dwGob_*` functions; GOB dispatch-table and global-state findings; **P2 mutation validation — PASSED** (parameters renamed+retyped, locals and calling convention preserved); 207/207 data symbols renamed and 190 typed; data-type availability audit; consolidated tool-gotchas reference. |

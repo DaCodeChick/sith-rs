@@ -1,0 +1,345 @@
+# Milestone 2 — Symbol Recovery, Data Symbols, and Mutation Validation
+
+**Status:** Phase 1 (data symbols), Phase 2 (function names) and P2 (mutation validation) **complete and verified**.
+**Verified:** 2026-12-12 against `DroidWorks.exe` (SHA-256 `b72a09c4…7e346`), Ghidra program `dw/DroidWorks.exe`.
+
+This document records results not already covered by the Milestone 1 documents. Symbol bookkeeping
+lives in [`../symbol-ledger.md`](../symbol-ledger.md).
+
+---
+
+## 1. Phase 2 — function-name recovery: COMPLETE
+
+### 1.1 Coverage
+
+| Metric | Value |
+|---|---|
+| Ghidra functions (enumerated) | **3649** |
+| Named (non-`FUN_`) | **1358** |
+| `symbols_dw.syms` functions | 1319 |
+| Covered by a Ghidra function | **1311 (99.39%)** |
+| Exact / prefix-extended name match | **1309** |
+| Intentionally preserved (see §1.3) | 2 |
+
+Starting point for this milestone was **1001/1319 (75.9%)**; 299 previously-unlocked functions were
+renamed in two batches (150 + 149), all confirmed applied.
+
+### 1.2 Method and a tool finding worth recording
+
+`rename_symbols_batch` (identifier + `target_type:"function"`) and `rename_function` (`function:` +
+`new_name:`) both work, but **batch resolves duplicate function names to the wrong entry**. Two
+symbols (`dwCog_FreezePlayerVerb`, `dwCog_UnfreezePlayerVerb`) were applied to a duplicate name and
+landed on the wrong function.
+
+> **Finding:** `rename_function` and `rename_global_variable` accept a raw **address** for their
+> target identifier. Address-based targeting is unambiguous and is the correct method when duplicate
+> names exist. Batch renaming should be avoided for anything not known to be unique.
+
+Renaming a function does **not** clear its body; the MSVC multiple-inheritance thunk convention
+(`sub ecx,1Ch; jmp target`, verified at `0x403780`/`0x403790`/`0x4037A0`/`0x4037B0`) is preserved.
+
+### 1.3 Intentionally preserved names (not regressions)
+
+| Address | Current | `symbols_dw.syms` | Reason |
+|---|---|---|---|
+| `0x00409FB0` | `dwWidget_Dtor` | `j_dwWidgetDtor` | Established in M1; this is the concrete destructor. The `j_` prefix is a Ghidra-style thunk label, less specific. |
+| `0x0041B250` | `WinMain` | `dwMain_Run` | Same function; `WinMain` is the PE entry contract. Documented cross-reference kept. |
+
+`0x00423EE0` was **reconciled the other way**: `dwGuiScreen_Dtor` → `dwGuiLongAgo_Dtor`, because the
+longago variant is the more specific true name.
+
+### 1.4 Remaining gaps
+
+8 `symbols_dw.syms` functions still have no Ghidra boundary (all appear to be small, heavily inlined
+helpers):
+
+```
+0x004082D0 dwGuiZoomBox_Update        0x00414E50 dwCore_WorkspaceNameCleanup
+0x00408420 dwGuiZoomBox_Draw          0x00422E30 dwGuiInGame_HelpTextLayout
+0x00443340 dwCursor_TableInit         0x00443350 dwCursor_TableInit
+0x00443910 dwDisplay_StaticInit       0x00443960 dwDisplay_FreeDirtyList
+```
+
+These were **not** forced into existence. Per the working agreement, indiscriminate function
+creation is avoided; they need per-site evidence (disassembly reachability) before being added.
+
+---
+
+## 2. A real analysis defect: false strings over code
+
+### 2.1 Symptom
+
+Ghidra listed a 5-character string `"Vh@bk"` at two addresses inside `.text`:
+
+```
+@ 00415130 (5 chars): "Vh@bk"
+@ 00415350 (5 chars): "Vh@bk"
+```
+
+Both are named functions in `symbols_dw.syms` (`dwGob_Open`, `dwGob_Close`), yet neither had a
+function boundary — exactly the "no function boundary / no name match" pattern flagged as *possible
+analysis defect* in §8 of the symbol ledger.
+
+### 2.2 Diagnosis
+
+Hexdump of `0x00415130`:
+
+```
+415130  56 68 40 62 6b 00 ff 15  8c 84 6b 00 8b 74 24 08
+415140  56 e8 5a fd ff ff 83 c4  04 84 c0 74 1f 8b 44 24
+```
+
+`56` = `push esi`, `68 40626b00` = `push 0x6B6240`. Those bytes spell `Vh@bk`, so the string
+auto-detector claimed the region and **prevented the code from ever being disassembled**.
+
+### 2.3 Correction
+
+`create_function` accepts `clear_existing`, which clears the *listing* (not the file bytes) and then
+runs flow analysis:
+
+```
+create_function(address:"0x415130", name:"dwGob_Open", clear_existing:true)
+  -> Cleared existing code/data units: 00415130 - 00415135
+```
+
+**Limitation found:** flow analysis only consumes the cleared unit, producing a 2-instruction
+function. The fix is to *also* disassemble the following bytes:
+
+```
+disassemble_bytes(address:"0x415136", length:90, clear_existing:false)
+```
+
+Ghidra's auto-analysis then propagated and created the neighbouring functions on its own.
+`create_function` refuses to *extend* an existing function ("Function already exists"), so
+**order matters**: disassemble the range first, then create the function.
+
+### 2.4 Independent corroboration
+
+The disassembled body of `dwGob_Open` contains:
+
+```
+00415141: CALL 0x00414ea0        ; dwGob_IsGobPath  (verified earlier)
+```
+
+A GOB-open routine calling the verified GOB-path predicate. Together with `symbols_dw.syms` and the
+`dwGob_Startup` dispatch table (§3.2), this identifies the function from three independent
+directions — **VERIFIED**.
+
+### 2.5 Result
+
+| Metric | Before | After |
+|---|---|---|
+| `"Vh@bk"` false strings | 2 | **0** |
+| Strings inside `.text` | ≥2 | **0** |
+| GOB functions recovered | 0 | **9** (`Open`, `Close`, `OpenFromGob`, `OpenOsFile`, `Eof`, `Tell`, `Seek`, `Read`, `Printf`) |
+| syms coverage | 1302 | **1311** |
+
+All 9 names read back **VERIFIED** from the database.
+
+---
+
+## 3. GOB subsystem — new findings
+
+### 3.1 `dwGob_Startup` is a dispatch-table installer
+
+```c
+undefined4 dwGob_Startup(undefined4 *param_1)
+{
+  FUN_005026b0(param_1);
+  /* zero 0x300 dwords at DAT_0053db10 */
+  /* zero 0x0c dwords at DAT_0053e710 */
+  /* copy 0x1c dwords param_1 -> DAT_0053e740 */
+  DAT_0053da00 = &DAT_0053e740;
+  param_1[0xc] = 0x415130;   /* dwGob_Open      (mis-read as the "Vh@bk" string) */
+  param_1[0xe] = &LAB_00415490;  /* dwGob_Read  */
+  param_1[0xf] = dwGob_Gets;
+  param_1[0x10] = dwGob_Write;
+  param_1[0x11] = &LAB_004153c0;  /* dwGob_Eof   */
+  param_1[0x12] = &LAB_00415400;  /* dwGob_Tell  */
+  param_1[0x13] = &LAB_00415430;  /* dwGob_Seek  */
+  param_1[0x15] = &LAB_004155a0;  /* dwGob_Printf*/
+  param_1[0x16] = FUN_0050dc80;
+  return 1;
+}
+```
+
+`param_1` is a **GOB interface / vtable**. `dwGob_Startup` snapshots the previous handler table into
+`DAT_0053E740`, publishes a pointer to that snapshot at `DAT_0053DA00`, then installs the real
+handlers. This is the classic **hook-chain / handler-replacement** pattern already seen with the
+`dwSith_pfnPrev*` globals.
+
+> Note how the false-string defect poisoned this reading: the decompiler printed
+> `param_1[0xc] = "Vh@bk"` because it followed the stored pointer to the bogus string definition.
+> Correcting the listing fixed the decompilation too.
+
+### 3.2 GOB global state (not in `symbols_dw.syms`; discovered by analysis)
+
+| Address | Evidence | Inferred role | Confidence |
+|---|---|---|---|
+| `DAT_0053DA00` | `= &DAT_0053E740` in `dwGob_Startup` | pointer to saved dispatch snapshot | **CORROBORATED** |
+| `DAT_0053DB10` | `AllocHandle` scans it in **12-byte** strides looking for a free slot; `Startup` zeroes `0x300` dwords = 3072 B = 256 × 12 B | array of 256 × 12-byte GOB handle records | **CORROBORATED** |
+| `DAT_0053E710` | `LoadArchive` interns strings here (bound `0x53E740`); `Shutdown` frees each with `FUN_00502A40`; `Startup` zeroes 12 dwords | array of **12 owned `char*`** archive names | **VERIFIED** |
+| `DAT_0053E740` | receives a 28-dword copy of the incoming handler table | saved GOB dispatch table (28 × 4 B) | **CORROBORATED** |
+| `dwGob_critSec` | entered/left in `Startup`/`Shutdown` | GOB critical section (already named) | **VERIFIED** |
+
+These are **analysis-derived, not symbol-file-derived**, and are recorded as such. They have not yet
+been named or typed in Ghidra — see §6.
+
+### 3.3 `dwGob_LoadArchive` — string interning
+
+`dwGob_LoadArchive(const char*)` walks `DAT_0053E710` doing a byte-pair (case-insensitive-ish)
+compare; on a miss it allocates via `FUN_005026F0(name, 0x40, 0)` and stores the pointer. Confirms a
+bounded cache of 12 archive paths.
+
+---
+
+## 4. P2 — parameter/signature mutation: VALIDATED
+
+### 4.1 Purpose
+
+Determine whether `set_function_prototype` can safely carry a full corrected signature
+(names **and** types) without destroying parameter names, local variables or storage. This gates any
+bulk retype work.
+
+### 4.2 Subject
+
+`dwAnim_Ctor` @ `0x401000`. Target signature established from its own body in M1
+(`_stricmp`/`strlen` on arg 2, `fopen`, `dwRect` field reads on arg 1, float compare).
+
+### 4.3 Baseline (captured before mutation)
+
+```
+prototype : undefined4 * dwAnim_Ctor(void * this, undefined4 * param_1, char * param_2,
+                                      undefined4 param_3, undefined1 param_4, undefined4 param_5)
+locals    : undefined4 local_c        (Stack[-0xc]:4)
+            undefined4 local_4        (Stack[-0x4]:4)
+            undefined * pcStack_8     (Stack[-0x8]:4)
+            undefined4 * unaff_FS_OFFSET (FS_OFFSET:4)
+```
+
+### 4.4 Findings — three tool behaviours that matter
+
+1. **Do not include the calling convention in the prototype string.**
+   `undefined4 * __thiscall dwAnim_Ctor(...)` fails with
+   `Can't resolve return type: undefined4 * __thiscall` — the parser mis-splits on the CC keyword.
+2. **The calling convention is preserved anyway.** After applying a CC-free prototype, the readback
+   still reports `calling_convention: "__thiscall"`.
+3. **Both `address` and no `function` field are required** by `set_function_prototype`
+   (`function:` is rejected as an unknown field here, unlike every other function tool).
+
+### 4.5 Result — gate PASSED
+
+Applied:
+
+```
+undefined4* dwAnim_Ctor(void* this, undefined4* pRect, char* pFilename, int msgCode, uchar bLoop, float fps)
+```
+
+Read back from the database:
+
+```
+parameters : void * this | undefined4 * pRect | char * pFilename | int msgCode | uchar bLoop | float fps
+locals     : undefined4 local_c (Stack[-0xc]:4)          <- unchanged
+             undefined4 local_4 (Stack[-0x4]:4)          <- unchanged
+             undefined * pcStack_8 (Stack[-0x8]:4)       <- unchanged
+             undefined4 * unaff_FS_OFFSET (FS_OFFSET:4)  <- unchanged
+calling_convention : __thiscall                          <- preserved
+```
+
+**All 5 parameters renamed and retyped; all 4 locals byte-identical; calling convention intact.
+No regression.** The mutation path is safe for reuse.
+
+> Recorded for honesty: the `float fps` type rests on the decompiler showing a float compare in the
+> body. The argument-passing detail was not re-derived from the disassembly in this milestone, so
+> treat `fps` as **CORROBORATED**, not VERIFIED.
+
+---
+
+## 5. Data-type availability (affects all type work)
+
+Only **primitives** exist in the Data Type Manager:
+
+```
+pointer, int, float, char, byte, uchar, ushort, uint
+```
+
+Every engine type is missing and must be created before it can be applied:
+
+`dwString`, `tHashTable`, `flex_t`, `HostServices`, `StdVideoMode`, `tVBuffer`, `dwListNode`,
+`dwSound`, `dwSegment`, `dwWidget`, `dwPoint`, `rdColormap`, all `dw*` structs, all `*_t` hook
+types, and even `uint32_t`/`uint8_t`/`uint16_t`.
+
+Consequence: until types are authored, data symbols can only be named and given primitive/array
+types. See §6.
+
+---
+
+## 6. Phase 1 — data-symbol recovery: COMPLETE (naming + primitive typing)
+
+### 6.1 Results
+
+| Step | Result |
+|---|---|
+| Non-function symbols in `symbols_dw.syms` | 207 |
+| Present in Ghidra as `undefined` with auto labels | 201 |
+| Absent from Ghidra | 6 |
+| **Renamed successfully** | **207 / 207** |
+| Typed successfully | **190 / 190** |
+| Deferred — needs a real struct type | 17 |
+
+Read-back verification: **189/190 typed symbols verified**, 0 mismatches, 17 still `undefined`
+(the deferred set). One outlier, `dw_aPartSlotColors` @ `0x53D6B8` (`uchar[10]`), does not appear in
+the data listing at all despite 4 xrefs and 16 zero bytes — **unresolved, recorded**.
+
+### 6.2 Category split and why 17 were deferred
+
+| Category | Count | Applied |
+|---|---|---|
+| `ptr_array` (`void*[N]`, e.g. vtables) | 122 | ✔ |
+| `primitive` (byte/uchar/int/float) | 37 | ✔ |
+| `ptr_scalar` | 28 | ✔ |
+| `prim_array` | 3 | ✔ |
+| `struct_or_other` | 17 | ✘ deferred |
+
+`set_data_type` accepts `pointer`, `undefined4 *`, `uint *` but **rejects `void*` and `dword *`**, and
+has no `array_count`-style struct form. Applying `void*` to a struct symbol would be *less* accurate
+than leaving it `undefined`, so those 17 are deferred until their structs exist.
+
+### 6.3 Safety checks performed first
+
+- 0 data symbols overlap any function address.
+- 0 data symbols outside `.rdata` / `.data`.
+- Spot-validated end-to-end on `dwAnim_vtbl` @ `0x51E000` (`void*[20]`), confirmed by decompiling
+  its consumer `dwAnim_Ctor`, which now reads `*(undefined ***)this = dwAnim_vtbl;`.
+
+---
+
+## 7. Outstanding work
+
+| Item | State | Blocker / next action |
+|---|---|---|
+| 17 `struct_or_other` data symbols | deferred | author the engine structs first (§5) |
+| `dw_aPartSlotColors` @ `0x53D6B8` | unresolved | missing from the data listing; re-investigate |
+| 8 syms functions without boundaries | deferred | per-site disassembly evidence |
+| GOB globals (§3.2) | discovered, not applied | name + type now that roles are established |
+| Engine structs (`dwRect`, `dwString`, …) | not created | required before struct typing |
+| COG interpreter / opcodes | not started | §8 of the roadmap |
+| Ghidra project save | not verified | no explicit save tool exposed by the MCP server |
+
+---
+
+## 8. Tool reference — accumulated gotchas
+
+| Tool | Gotcha |
+|---|---|
+| `set_function_prototype` | needs `address:` (not `function:`); **omit** the calling-convention keyword |
+| `rename_function` / `rename_global_variable` | accept a raw address — use this, not batch, when names duplicate |
+| `rename_symbols_batch` | resolves duplicate function names incorrectly |
+| `create_function` | `clear_existing:true` clears the listing only (file bytes untouched); will **not** extend an existing function |
+| `disassemble_bytes` | returns 0 instructions if the range starts inside an existing function |
+| `get_data_type` | rejects an `address` field |
+| `set_data_type` | rejects `void*` / `dword *`; accepts `pointer`, `undefined4 *`, `uint *` |
+| `get_pseudocode`, `list_function_variables` | **async** — poll `get_task_status` in a separate call; `setTimeout` is unavailable in the codemode sandbox |
+| `list_functions`, `list_strings` | paginate; always loop to the end before counting |
+
+Responses are prefixed with `[Context] …` text before any JSON — parse from the first `{`.

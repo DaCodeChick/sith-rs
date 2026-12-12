@@ -254,3 +254,56 @@ and layout are unverified. It was **left unnamed** rather than asserted.
 - The 2160 remaining `FUN_` names include a large share of CRT/library code.
   A rising rename count is **not** a proxy for research progress; enrichment
   priority is engine functions, not library code.
+
+---
+
+# Milestone 2 update (2026-12-12)
+
+Full detail: [`droidworks/05-milestone2-symbols-and-mutation.md`](droidworks/05-milestone2-symbols-and-mutation.md).
+
+## Status changes since Milestone 1
+
+| Area | M1 | M2 |
+|---|---|---|
+| Ghidra functions | 3640 | **3649** |
+| Named functions | — | **1358** |
+| syms function coverage | 1302 / 1319 | **1311 / 1319 (99.39%)** |
+| Data symbols renamed | 0 | **207 / 207** |
+| Data symbols typed | 0 | **190 / 190** (17 deferred — need structs) |
+| Strings inside `.text` | ≥2 (false) | **0** |
+
+## §8 discrepancies — resolutions
+
+- **`0x00408FD0` / `0x00408FE0`** — were genuine wrong-target batch renames (duplicate-name
+  collision). **RESTORED** to `dwCog_FreezePlayerVerb` / `dwCog_UnfreezePlayerVerb` via
+  address-based `rename_function`. Root cause recorded: `rename_symbols_batch` resolves duplicate
+  function names to the wrong entry.
+- **`0x00409FB0` (`dwWidget_Dtor` vs `j_dwWidgetDtor`)** — **intentionally preserved**; the concrete
+  destructor name is more specific than the thunk-style label.
+- **`0x0041B250` (`WinMain` vs `dwMain_Run`)** — **intentionally preserved**; PE entry contract.
+- **`0x00423EE0` (`dwGuiScreen_Dtor` vs `dwGuiLongAgo_Dtor`)** — **reconciled to the syms value**;
+  the longago variant is the more specific true name.
+- **`0x00415130` / `0x00415350`** — diagnosed as **false string definitions over real code**
+  (`push esi; push imm32` spelled `Vh@bk`), which had blocked function creation. Corrected via
+  `create_function(clear_existing:true)` plus `disassemble_bytes`; 9 `dwGob_*` functions recovered
+  and verified. This closes the "possible analysis defect" hypothesis for these addresses.
+- **Data symbols "no match"** — closed: all 207 non-function symbols were renamed and verified.
+
+## New ledger entries discovered by analysis (not from `symbols_dw.syms`)
+
+| Address | Role | Confidence |
+|---|---|---|
+| `DAT_0053DA00` | pointer to saved GOB dispatch snapshot | CORROBORATED |
+| `DAT_0053DB10` | 256 × 12-byte GOB handle records | CORROBORATED |
+| `DAT_0053E710` | 12 owned `char*` archive-name cache | VERIFIED |
+| `DAT_0053E740` | saved GOB dispatch table (28 × 4 B) | CORROBORATED |
+
+## Open items carried forward
+
+1. 17 `struct_or_other` data symbols — blocked until engine structs are authored.
+2. `dw_aPartSlotColors` @ `0x53D6B8` — absent from the Ghidra data listing despite 4 xrefs.
+3. 8 syms functions with no Ghidra boundary — need per-site evidence, not forced creation.
+4. Engine structs (`dwRect`, `dwString`, `dwWidget`, …) do not exist in the Data Type Manager.
+5. COG interpreter / opcode discovery — not started.
+6. Ghidra project save is not exposed by the MCP server; persistence is assumed from Ghidra's own
+   autosave and was **not** independently confirmed.
