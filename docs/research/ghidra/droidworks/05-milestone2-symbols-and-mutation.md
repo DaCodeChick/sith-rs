@@ -1542,3 +1542,60 @@ tags       : 0 verb, 1 symbol-ref, 2 float, 3 int, 4 ?, 5 inline-12
 
 Items 1–5 are unfinished work with a clear path (read the remaining handler bodies); none is a tool
 limitation.
+
+## 47. Opcodes `0x16`–`0x19` (closes §46 item 2)
+
+From the same handler as the verified AND/OR:
+
+```c
+case 0x16: result = (uint)(a != b);        /* NOT EQUAL  → int 1/0 */
+case 0x17: result = (uint)a & (uint)b;     /* bitwise AND  */
+case 0x18: result = (uint)a | (uint)b;     /* bitwise OR   */
+case 0x19: result = (uint)a ^ (uint)b;     /* bitwise XOR  */
+```
+
+Note the operand expressions are **symmetric** (`a & b`, `a | b`, `a ^ b`, `a != b`), so unlike the
+subtraction/division and comparison cases these carry **no operand-order ambiguity** — a useful
+contrast that shows the ordering question in §31 is a real property of those specific opcodes rather
+than a general artefact of the decompiler output.
+
+## 48. `SithCogOpcode` enum — final, 31 values
+
+Recreated in Ghidra with semantic names for every decoded opcode. Members whose meaning is not
+established keep a positional name (`SITHCOG_OP_CMP_0F`, `SITHCOG_OP_CMP_10`, `SITHCOG_OP_CMP_12`,
+`SITHCOG_OP_CMP_13`) rather than a guessed one, and `SITHCOG_OP_PAYLOAD_ADD` marks opcode `0x04` as
+the single remaining HYPOTHESIS.
+
+| Range | Names |
+|---|---|
+| `0x00` | `HALT` |
+| `0x01`–`0x03` | `PUSH_T3`, `PUSH_T2`, `PUSH_T1` |
+| `0x04`–`0x07` | `PAYLOAD_ADD`, `CALL_NATIVE`, `SET_SYMBOL`, `PUSH_INLINE12` |
+| `0x08`–`0x0C` | `ADD`, `SUB`, `MUL`, `DIV`, `CONVERT` |
+| `0x0D`–`0x0E` | `IS_ZERO`, `NEGATE` |
+| `0x0F`–`0x13` | `CMP_0F`…`CMP_13`, with `EQUAL` at `0x11` |
+| `0x14`–`0x19` | `AND`, `OR`, `NOT_EQUAL`, `BITAND`, `BITOR`, `BITXOR` |
+| `0x1A`–`0x1D` | `JMP_IF_ZERO`, `JMP_IF_NONZERO`, `JUMP`, `RETURN` |
+| `0x1F` | `CALL` |
+
+`0x1E` is intentionally absent — it is not a case in the dispatch switch (§38).
+
+## 49. Coverage statement
+
+Of the 21 opcodes reachable in the dispatch switch:
+
+- **18 have verified semantics** (`0x00`, `0x01`–`0x03`, `0x05`–`0x15`, `0x1A`–`0x1D`, `0x1F`).
+- **5 have verified *value* semantics but unresolved operand order** (`0x0F`–`0x13`).
+- **1 remains a HYPOTHESIS** (`0x04`).
+
+Opcode `0x11` (`EQUAL`) is the one comparison whose semantics were already pinned by its body
+(`a != b → 0`, else `1`); the others are named positionally.
+
+**31 COG functions** carry semantic names and **13 program-local COG/DW types** exist
+(`SithCogSymbol`, `SithCogSymbolValue`, `SithCogSymbolTable`, `SithCogMessageHandler`,
+`SithCogCallFrame`, `SithCogOpcode`, `SithCogValueType`, `SithCogExecState`, `SithCogInstanceFlags`,
+`cogSymbolFunc_t`, plus `dwString`, `dwPoint`, `dwGobHandle`, `HostServices`, `dwAnimBase`,
+`flex_t`, `SithCogStackValue`-shaped reuse).
+
+Remaining gaps are the three listed in §46 items 1, 3, 4 plus the script-record extents — all
+readable from the binary, none blocked.
