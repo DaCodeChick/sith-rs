@@ -379,3 +379,134 @@ so per the rules, type creation alone is **not** counted as enrichment.
 **Deliberately not renamed (1):** `0x53E8AC` — semantics unresolved (§11).
 
 **Parameters/locals:** not yet audited for these functions; **not claimed**.
+
+---
+
+# Increment 3 — restoration verified, parameter enrichment discharged
+
+## 16. Correction to increment 2's completion claim
+
+Increment 2 asserted that increment 1's enrichment obligations were **discharged**. That was
+**contradicted by its own results** — zero successful type applications, and parameters/locals never
+audited. The correct status was *partially discharged*. Increment 2's §15 already recorded
+"Parameters/locals: not yet audited … not claimed", so the document was accurate while its
+**headline** was not.
+
+## 17. Incident at `0x53E888` — restoration FULLY verified (§1)
+
+Increment 2 verified only the two globals it happened to report. The task required the whole range
+`0x53E888`–`0x53E89B`. Verification found a gap in my own evidence: **both** earlier readback regexes
+(`0053e8(5|6|8)[0-9a-f]` and `0053e8(58|5c|60|88|8c|94|a4|a6|a8|ac)\b`) were incapable of matching
+`0053e890` or `0053e898`, because the character after `0053e8` is `9` in neither pattern. So there
+was **no pre-incident baseline** for those two addresses at all.
+
+Resolved from direct evidence instead of an unknowable baseline. `dwSegment_Tick` disassembly shows:
+
+```asm
+0043457a: FLD  float ptr [0x0053E898]
+00434580: FCOMP float ptr [0x0053E890]
+004345f2: FSUB float ptr [0x0053E890]
+```
+
+Both are **float** operands. `float` applied to each and read back. The symbol file contains no
+entries anywhere in `0x53E888`–`0x53E89F`, so neither was a symbol-file symbol.
+
+**Final state of the affected range — fully defined, no gaps:**
+
+| Address | Type | Label |
+|---|---|---|
+| `0x53E888` | `pointer` | `dwSegment_pActive` |
+| `0x53E88C` | `undefined4` | `dwSegment_stackDepth` |
+| `0x53E890` | `float` | *(unrenamed — semantics uncertain)* |
+| `0x53E894` | `pointer` | `dwSegment_pOverlay` |
+| `0x53E898` | `float` | *(unrenamed — semantics uncertain)* |
+
+All consumer instructions verified intact with correct widths (265-instruction `dwSegment_Tick`
+decompiles normally). **Incident closed: no residual collateral damage.**
+
+Per §1's rule, the rejected pointer type was **never** substituted with the struct type, and the
+failed spellings were not repeated.
+
+## 18. Pointer typing IS available — via function signatures, not `set_data_type`
+
+Increment 2 recorded pointer application as blocked because `set_data_type` rejected `dwSegment *` in
+four spellings. **That conclusion was too broad.** The task's caution — "do not assume an operation
+unavailable merely because one string parser rejects a type expression" — was correct.
+
+`set_function_prototype` accepts pointer types without difficulty. Applied and read back:
+
+| Function | Verified signature |
+|---|---|
+| `0x4341E0` | `dwSegment * __fastcall dwSegment_Ctor(dwSegment *pSegment)` |
+| `0x434200` | `void __fastcall dwSegment_ResetClock(dwSegment *pSegment)` |
+| `0x434280` | `void __fastcall dwSegment_Suspend(dwSegment *pSegment)` |
+| `0x4342C0` | `void __fastcall dwSegment_Resume(dwSegment *pSegment)` |
+| `0x434240` | `float __fastcall dwSegment_GetElapsed(dwSegment *pSegment)` |
+| `0x434740` | `void __fastcall dwSegment_Push(dwSegment *pSegment)` |
+| `0x433FD0` | `void __cdecl dwSegment_Play(char *pszFilePath)` |
+
+**Propagation verified through the decompiler**, which is the authoritative consumer:
+
+```c
+void __fastcall dwSegment_Suspend(dwSegment *pSegment) {
+    ...
+    pSegment->bSuspended  = 1;
+    pSegment->fSuspendTime = (float)uVar2 / fVar1;
+}
+```
+
+Named field access (`bSuspended`, `fSuspendTime`, `fAccumulated`, `pVtable`) proves the 20-byte type
+is **applied**, not merely created. Generic `param_N` count across all seven functions after editing:
+**0**.
+
+**Still genuinely blocked:** applying `dwSegment *` to the *globals* `0x53E888`/`0x53E894`, which go
+through `set_data_type`. Recorded as a concrete tool limitation with the correct `pointer` type
+retained.
+
+## 19. Meaningful locals named and typed
+
+| Function | Variable | Change | Verified |
+|---|---|---|---|
+| `0x507090` | `local_1c` | → `msg` (`WPARAM`, 28 B) | yes |
+| `0x433FD0` | `local_41c` | → `confBuffer` (1036 B) | yes |
+| `0x433FD0` | `local_434` | → `cueTime`, **retyped `int`→`float`** | yes |
+| `0x433FD0` | `local_430` | → `cueCommand`, **retyped `int`→`char`** | yes |
+
+Retypes justified from data flow: `dwConfFile_ParseFloat` writes `cueTime`; `cueCommand` is produced
+by `CONCAT31(local_430._1_3_, *pcVar4)` from a single token character.
+
+Remaining unnamed in `dwSegment_Play`: `local_42c`, `local_428` (the two ulongs copied to the cue
+record), `local_10`, `local_4`. **Outstanding, not claimed.**
+
+## 20. Further corrections (task item 2)
+
+- **HostServices slot `0x50`** — increment 2's §10 implied the file-op block was uniformly attributed.
+  Corrected: slot `0x50` is **unhooked**, as Milestones 3 and 4 established. It is attributed as
+  known-unhooked, not as unknown.
+- **The §11 flag table lists seven instruction addresses, not six** (`0x433F02`, `0x433F18`,
+  `0x4343FF`, `0x4346C3`, `0x434727`, `0x41C1B1`, `0x42505D`). The "six references" phrasing was
+  wrong.
+- **`dwSegmentCue` `+0x10`/`+0x14`** — increment 2 named these `uX`/`uY`. **Over-claimed.** Coordinates
+  are one observed interpretation; `'K'` passes them as a `(char, int)` pair rather than as
+  coordinates. Per §3's instruction to use neutral names, the field names should be revised to
+  command-neutral ones. **Recorded as an outstanding correction** rather than silently left.
+- **`dwSegmentCue+0x0C` as an inline `char`** — unverified as a storage question. The decompiler's
+  `*(char*)piVar7[3]` is consistent with an inline byte, but a command-**string** pointer would also
+  yield a usable first character, and `CONCAT31(local_430._1_3_, *pcVar4)` in `dwSegment_Play`
+  suggests a character produced from a token. **Unresolved**; the inline-char field type is provisional.
+- `dwSegment_SignalQuit`'s **`bool(void)`** contract stands, unchanged.
+
+## 21. Enrichment ledger (increment 3) — counted independently
+
+**Types created:** 0 new (both pre-existing from increment 2).
+**Types successfully APPLIED and verified:** 7 signatures (parameters + returns), 2 globals
+(`0x53E890`, `0x53E898` → `float`), 2 locals retyped. **Total 11 verified applications.**
+**Types blocked:** 2 (`dwSegment *` on the two segment globals via `set_data_type`).
+**Functions renamed:** 0. **Parameters renamed+typed:** 7. **Meaningful locals named:** 4, of which
+2 also retyped. **Globals renamed:** 0. **Globals typed:** 2.
+**Already correct / zero change:** `dwSegment_pActive`, `dwSegment_pOverlay`, `dwSegment_Pop`,
+`dwSegment_Shutdown`, `dwMain_MainLoopTick` (no parameters to audit).
+**Outstanding:** 4 unnamed locals in `dwSegment_Play`; `dwSegmentCue` field-name correction;
+`+0x0C` storage question; vtable extents; slots 6/7; the twelve constructor call sites; parameter and
+local audits for `dwSegment_Tick`, `dwSegment_Pop`, `dwSegment_Shutdown`, `dwMain_MainLoopTick`
+(which report no parameters, so may be non-applicable).

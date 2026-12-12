@@ -562,3 +562,15 @@ and were restated with added types.
 | Global renames | `0x53E858 dwSegment_pCueList`, `0x53E860 dwSegment_aStack`, `0x53E88C dwSegment_stackDepth`, `0x65BD30 dwMain_apDialogs`, `0x65BE10 dwMain_nDialogs` | applied + read back |
 | **Blocked** | `dwSegment *` on `0x53E888`/`0x53E894` — `set_data_type` rejects all pointer spellings but **accepts the bare struct name**, which would apply a 20-byte definition to a 4-byte field | blocked; both remain `pointer` |
 | Near-miss | the bare-name fallback briefly applied a 20-byte definition over `0x53E888`-`0x53E89B`; restored; **no semantic loss**, full range verified | recovered |
+
+### Milestone 5 increment 3 — applied and verified
+
+| Kind | Change | Status |
+|---|---|---|
+| **Mechanism found** | `set_function_prototype` **accepts** pointer types where `set_data_type` rejected `dwSegment *`. Increment 2's "blocked" conclusion was too broad | verified |
+| Signatures applied | `dwSegment_Ctor`, `ResetClock`, `Suspend`, `Resume`, `GetElapsed`, `Push` (all `dwSegment *pSegment`), `Play` (`char *pszFilePath`) | applied + decompiler-verified (named field access) |
+| Globals typed | `0x53E890`, `0x53E898` -> `float` (evidence: `FLD`/`FCOMP`/`FSUB`) | applied + read back |
+| Locals named | `0x507090 local_1c`->`msg`; `0x433FD0 local_41c`->`confBuffer`, `local_434`->`cueTime`, `local_430`->`cueCommand` | applied + read back |
+| Locals retyped | `cueTime` `int`->`float`; `cueCommand` `int`->`char` | applied + read back |
+| Incident | `0x53E888`-`0x53E89B` fully verified; two addresses had **no** pre-incident baseline due to a regex blind spot, resolved from instruction evidence | **closed, no residual damage** |
+| Still blocked | `dwSegment *` on globals `0x53E888`/`0x53E894` via `set_data_type`; correct `pointer` retained | blocked |
