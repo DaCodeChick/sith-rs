@@ -246,3 +246,136 @@ Names recovered so far and **already correct in the database** (verified against
 `dwSegment_Ctor`, `dwSegment_Suspend`, `dwSegment_Resume`, `dwSegment_ResetClock`,
 `dwSegment_GetElapsed`, `dwSegment_Push`, `dwSegment_Pop`, `dwSegment_vtbl`, `dwApp_vtbl`.
 One historical name is **contradicted**: `dwSegment_SignalQuit` (§3).
+---
+
+# Increment 2 — enrichment, the flag contract, and a self-inflicted near-miss
+
+## 10. Reconciliation corrections to increment 1 (task item 1)
+
+| Increment 1 statement | Correction |
+|---|---|
+| "`dwApp_vtbl` **adds no slots**" | **Overstated.** Correspondence across the first eight entries is consistent with that, but does not *prove* it — either table may continue past entry 7. Correct claim: **both tables have at least eight observed entries; complete extents are unknown.** |
+| "`pointer[6]` understates the real vtable" | **Narrowed.** It establishes a **database extent defect** (declared 6 < observed ≥8). It does **not** by itself explain the historical symbol-file extent mechanism, which Milestone 2 established separately as distance-to-next-symbol. The two are different phenomena and are no longer conflated. |
+| "Idle-only tick … not a fixed-step loop" | **Narrowed.** Idle-only *top-level invocation* says nothing about how the tick internally advances simulation. Whether it uses fixed steps, variable steps or an accumulator is **unresolved**. |
+| "`SignalQuit` … cannot be a method / cannot signal anything" | **Withdrawn.** A global flag assignment is a perfectly legitimate way to signal termination, and the absence of `this` does not contradict a global signalling function. The inference was invalid. |
+| HostServices inventory | **Verified against M4.** File-operation slots `0x30`–`0x58` and the hooked slot `0x50` remain attributed exactly as Milestone 4 recorded. Nothing was reclassified as unknown. The two slots added here (`0x00`, `0x2C`) are **additions**, not reinterpretations. |
+
+## 11. `dwSegment_SignalQuit` — RESOLVED at instruction level
+
+The decompiler's `void` prototype was **wrong**. The complete function is three instructions:
+
+```asm
+00433F00: MOV AL, 0x1
+00433F02: MOV byte ptr [0x0053E8AC], AL
+00433F07: RET
+```
+
+It **returns `AL = 1`**. The caller at `0x41B5EE` is `CALL 0x433F00; TEST AL,AL; JZ fail` — so the
+gate always succeeds and the branch is never taken.
+
+This resolves the discrepancy as an **incorrect prototype in the database**, not an original defect,
+not a control-flow misreading, and not a naming error. The historical name is **corroborated**: the
+function genuinely signals via a global and reports success.
+
+**Prototype corrected and read back:** `bool dwSegment_SignalQuit(void)`.
+
+**The flag at `0x53E8AC` remains semantically unresolved.** Its full reference set:
+
+| Address | Access | Context |
+|---|---|---|
+| `0x433F02` | WRITE 1 | `dwSegment_SignalQuit` (init sequence) |
+| `0x433F18` | WRITE 0 | `dwSegment_Shutdown` |
+| `0x4343FF` | WRITE 0 | `dwSegment_Tick`, on the `dwMain_bQuitRequested` path |
+| `0x4346C3`, `0x434727` | READ | `dwSegment_Tick` |
+| `0x41C1B1` | READ | outside the segment subsystem |
+| `0x42505D` | WRITE | outside the segment subsystem |
+
+The behaviour is genuinely odd for a "quit" flag: it is **set to 1 during initialisation** and
+cleared on shutdown and on quit, and `dwSegment_Tick` returns it when the active segment becomes
+null. **No name has been applied** — the task's table correctly records the semantics as
+unresolved, and forcing `dwSegment_bQuit` would enshrine a contradiction.
+
+## 12. The cue record is a timed macro command, not an animation cue
+
+`dwSegment_Tick` decodes `*(char*)(cue + 0x0C)` and dispatches on it:
+
+- **`'D'`** — set cursor position from `+0x10`/`+0x14`, then call widget vtable slots `+4` and `+8`
+- **`'U'`** — same position update, then slots `+4` and `+0xC`
+- **`'K'`** — call widget vtable slot `+0x10` with `(char)+0x10, +0x14`
+
+So the "two unresolved values" at `+0x10`/`+0x14` are **cursor X and Y coordinates**, and `+0x0C` is a
+one-character **command code**. Cues are consumed and unlinked as they fire. `dwSegment_Play` logs
+`"Attempting playback of %s"` — this is a **timed macro/scripted-input playback** facility, which is
+what the opening cutscenes use. It is *not* an animation cue system.
+
+The record is typed as `dwSegmentCue` (24 bytes) with `pNext`/`pPrev`/`fTime`/`cCommand`/`uX`/`uY`.
+The `uX`/`uY` field names reflect observed use as two shorts forming a position; the declared width
+is not independently established and may be `unsigned short` pairs.
+
+## 13. Segment global model — verified from `dwSegment_Shutdown`
+
+`0x433F10` disassembles unambiguously:
+
+```asm
+MOV EAX, [0x53E894]          ; overlay
+MOV byte ptr [0x53E8AC], 0   ; clear flag
+... CALL 0x434390            ; EndOverlay if overlay non-null
+MOV ECX, [0x53E888]          ; ACTIVE segment
+CALL [EAX+4]                 ; vtable slot 1
+CALL 0x434800                ; dwSegment_Release
+MOV dword [0x53E888], 0
+MOV EAX, [0x53E88C]          ; stack depth
+JBE done / loop: CALL 0x434760 (Pop) -> slot 1 -> Release, while depth > 0
+```
+
+This confirms three distinct globals — **active segment**, **overlay segment**, **stack depth** — and
+that teardown releases the active segment, then drains and releases the entire stack.
+
+## 14. Self-inflicted near-miss — recorded per the mutation protocol
+
+While applying a pointer type to `0x53E888`, `set_data_type` rejected every pointer spelling
+(`"dwSegment *"`, `"dwSegment*"`, `"struct dwSegment *"`) with *"Data type not found"*, but
+**accepted the bare struct name `"dwSegment"`**. That applied a **20-byte** definition to a 4-byte
+field, spanning `0x53E888`–`0x53E89B` and overlapping `dwSegment_stackDepth` (`0x53E88C`) and
+`dwSegment_pOverlay` (`0x53E894`).
+
+Diagnosed immediately; restored with `set_data_type({0x53E888,"pointer"})` and re-created the
+definitions at `0x53E88C` (`undefined4`) and `0x53E894` (`pointer`).
+
+**Outcome: no semantic loss.** Both primary labels survived the overlap and were recovered on
+re-creation (`0x53E88C` from `DAT_0053e88c`, `0x53E894` from `dwSegment_pOverlay` — the latter was
+never actually destroyed). Full range read back and verified.
+
+Two lessons recorded: (a) `set_data_type` **silently accepts a bare struct name where it rejects the
+pointer form** — a size-expanding failure mode, so pointer application to an existing 4-byte field
+must be treated as blocked rather than approximated; (b) my first verification regex `0053e8[568a]`
+could not match `0053e894`, which briefly appeared to be further data loss. The apparent absence was
+a **parser bug in my own check**, not database damage — a repeat of the established lesson that a
+low count must be validated before it is believed.
+
+**Blocked:** applying `dwSegment *` to `0x53E888`/`0x53E894`. Attempted four spellings; all rejected.
+Both globals correctly remain plain `pointer`.
+
+## 15. Enrichment applied and read back (increment 2)
+
+**Types created (2):** `dwSegment` (20 B, 6 components), `dwSegmentCue` (24 B, 6 components) — both
+at category `/dw`, both matching verified allocation sizes.
+
+**Types applied:** **0 successfully, 2 blocked.** The segment-pointer application described in §14 is
+blocked by the tool limitation. `dwSegmentCue` is created but **not yet applied** to any variable —
+so per the rules, type creation alone is **not** counted as enrichment.
+
+**Prototypes corrected (1):** `dwSegment_SignalQuit` → `bool(void)`.
+
+**Functions renamed (1):** `0x507090` `Window_sub_507090` → `dwMain_PumpMessages`.
+
+**Globals renamed (5):** `dwSegment_pCueList` (`0x53E858`), `dwSegment_aStack` (`0x53E860`),
+`dwSegment_stackDepth` (`0x53E88C`), `dwMain_apDialogs` (`0x65BD30`), `dwMain_nDialogs` (`0x65BE10`).
+
+**Already correct, verified, zero change (9):** `dwSegment_Ctor`, `dwSegment_Suspend`,
+`dwSegment_Resume`, `dwSegment_ResetClock`, `dwSegment_GetElapsed`, `dwSegment_Push`,
+`dwSegment_Pop`, `dwSegment_pActive`, `dwSegment_pOverlay`.
+
+**Deliberately not renamed (1):** `0x53E8AC` — semantics unresolved (§11).
+
+**Parameters/locals:** not yet audited for these functions; **not claimed**.

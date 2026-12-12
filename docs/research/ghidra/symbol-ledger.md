@@ -551,3 +551,14 @@ signatures for slots 2 and 3.
 subsystem. That counted *functions*. The individual-parameter count is **39**, and only **16** of the
 21 functions were measured to have generic `param_N` beforehand — the remaining 5 were already named
 and were restated with added types.
+
+### Milestone 5 increment 2 — applied and verified
+
+| Kind | Change | Status |
+|---|---|---|
+| Types created | `dwSegment` (20 B), `dwSegmentCue` (24 B), category `/dw` | created; `dwSegmentCue` **not yet applied** |
+| Prototype | `dwSegment_SignalQuit` -> `bool(void)` (was void; verified `MOV AL,1`) | applied + read back |
+| Function rename | `0x507090` -> `dwMain_PumpMessages` | applied + read back |
+| Global renames | `0x53E858 dwSegment_pCueList`, `0x53E860 dwSegment_aStack`, `0x53E88C dwSegment_stackDepth`, `0x65BD30 dwMain_apDialogs`, `0x65BE10 dwMain_nDialogs` | applied + read back |
+| **Blocked** | `dwSegment *` on `0x53E888`/`0x53E894` — `set_data_type` rejects all pointer spellings but **accepts the bare struct name**, which would apply a 20-byte definition to a 4-byte field | blocked; both remain `pointer` |
+| Near-miss | the bare-name fallback briefly applied a 20-byte definition over `0x53E888`-`0x53E89B`; restored; **no semantic loss**, full range verified | recovered |
