@@ -395,3 +395,54 @@ created, deleted or cleared. Full findings: `droidworks/06-milestone2-integrity-
 | 4. 6 hook typedefs aliased to `pointer` | **OPEN** |
 | 5. `dw_aPartSlotColors` @ `0x53D6B8` absent | **OPEN** — not re-checked this session |
 | 6. 8 syms functions without Ghidra boundaries | **REVISED** — 4 measured, all with code present |
+
+---
+
+## Recovery session (resumed `fd114b8`) — authorised corrective mutations
+
+Full detail: `droidworks/06-milestone2-integrity-audit.md` **Part II (B1–B6)**.
+
+**A method bug in the preceding audit invalidated its raw-byte findings and was retracted.** The
+audit read the binary at `raw = VA - ImageBase` instead of mapping through the PE section table. For
+`.text`/`.rdata` the delta is a near-constant `0xC00`, so wrong offsets still returned in-range,
+plausible bytes. Verified against a known string (`"Cog %s: execution started."` @ `0x52A290` → raw
+`0x128690`, exact match; naive offset gave unrelated pointer data).
+
+### Retracted claims
+- "83 of 122 `_vtbl` are not vtables" → **99/122 are genuine vtables** (88 all-code).
+- "`0x5201B8` is a DirectSound GUID tail" → it is a **real vtable**, `{0x449780,0x449800,0x449B00}`,
+  3/3 code pointers; DB `pointer[3]` is **correct**.
+- "4 function addresses are NOP padding" → all contain **genuine code**.
+- "207/207, 0 extent mismatches" → re-measured: **40 extent mismatches**.
+
+### Root cause established (replaces the "typo" theory)
+A `symbols_dw.syms` array extent is **distance to the next named symbol** — a region marker, not a
+slot count. **119/122** `_vtbl` extents end exactly at the next symbol. `void*[7750]` @ `0x5201B8`
++ 31000 = `0x527AD0` = `dwCore_aFileExtNames`, the next symbol. Independent confirmation:
+`dwPart_aAnimKeywords` slot 23 = ASCII `"dead"` and `dwPart_aSoundKeywords` slot 93 = ASCII `"rese"`,
+i.e. the overshoot lands inside adjacent string data.
+
+### Mutations applied and verified by readback
+| # | Change | Detail |
+|---|---|---|
+| 1 | `0x51E930` `dwGuiLoadSave_vtbl` | `pointer[21]` → `pointer[20]`; released float `90.0` |
+| 2 | `0x51F7F0` `dwGuiScrollBar_vtbl` | `pointer[20]` → `pointer[18]`; released floats `0.1`, `10.0` |
+| 3–10 | 8 static-syms arrays | typed `char *[N]` + renamed; every slot resolved to an ASCII string |
+| 11 | `0x414E50` | → `dwCore_WorkspaceNameCleanup` (`JMP dwString_Free` on `dwCore_workspaceName`) |
+| 12 | `0x443350` | → `dwCursor_TableInit` |
+| 13 | `0x443910` | → `dwDisplay_StaticInit` |
+| 14–19 | 6 COG locals | renamed `valuePayload0/1`, `resolvedValue`, `pushedValue` ×2, `poppedValue` |
+
+Function name coverage **1,311 → 1,314 / 1,319**.
+
+### Deliberately not applied
+- `dwPart_aAnimKeywords` @ `0x52BC7C`: **interior alias** of `dwDroidStats_aAnimNames` (overlaps 23/24
+  entries). Defining it would destroy the base definition.
+- `dwGuiStatus_rankImages` @ `0x51FA28`: slot 0 is a `.data` pointer, not a string — deferred.
+- Vtables whose tail is a single `0x0`: a trailing NULL is a legitimate unimplemented-virtual slot.
+- `set_local_variable_type` → `SithCogStackValue` failed ("Data type not found"); the decompiler shows
+  the type is **already correct**, so no change was needed.
+
+### Note
+`dwGob_critSec` @ `0x6B6240`: symbol file says `byte[24]`, DB says `CRITICAL_SECTION`. **The DB is
+more correct than the source.**

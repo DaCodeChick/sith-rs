@@ -582,3 +582,234 @@ real stack-backed locals. Those ~20 locals are reclassified from *exempt* to *de
 Items 1–3 are discretionary and were deliberately **not** performed, to respect the stated
 constraint that this is an integrity/reconciliation milestone only. Items 4–5 should not proceed
 without independent consumer-level evidence and explicit authorization.
+---
+
+# PART II — RECOVERY SESSION: correction of the audit's own raw-byte findings
+
+**Session scope:** authorised corrective mutations, resuming from `fd114b8`.
+**Outcome: the audit in Part I contains a methodological error that invalidates several of its
+conclusions. This section retracts them.** The error was found while performing the requested work,
+not by re-reading old output.
+
+## B1. CRITICAL METHOD BUG — wrong file-offset mapping invalidated all raw-byte evidence
+
+Part I read the binary with a **naive offset conversion `raw_offset = VA − ImageBase`**. That is
+wrong for this executable. Sections must be mapped through the PE section table.
+
+Proof that the naive mapping is invalid and the section mapping is correct:
+
+```
+".Cog %s: execution started." is known to live at VA 0x52A290 (established by string-anchored
+tracing of the COG interpreter, verified independently).
+
+  section-relative mapping:  VA 0x52A290 -> raw 0x128690
+      bytes = "Cog %s: execution started."                     MATCH
+
+  naive VA-0x400000:         VA 0x52A290 -> raw 0x12A290
+      bytes = bc c2 52 00 b0 c2 52 00 c4 7e 52 00 ...           unrelated pointer data
+```
+
+A second independent confirmation: the `.rsrc` string `DroidWorks (tm)` at `0x6BA6BC` is UTF-16, and
+the section mapping yields `44 00 72 00 6f 00 69 00 ...` = `"DroidWorks"` in UTF-16LE. The naive
+offset `0x2BA6BC` lies **past end of file** (file is `0x13D600` bytes), so it could never have been
+the source of anything.
+
+Correct mapping (re-derived from the PE section headers):
+
+| Section | VA | Raw offset | Raw size |
+|---|---|---|---|
+| `.text` | `0x401000` | `0x000400` | `0x11CA00` |
+| `.rdata` | `0x51E000` | `0x11CE00` | `0x008600` |
+| `.data` | `0x527000` | `0x125400` | `0x016400` |
+| `.idata` | `0x6B8000` | `0x13B800` | `0x001200` |
+| `.rsrc` | `0x6BA000` | `0x13CA00` | `0x000C00` |
+
+**Root cause of the error:** for `.text` and `.rdata` the delta is small and roughly constant
+(`0xC00`), so naive offsets still land inside the file and produce *plausible but wrong* bytes.
+Only `.rsrc`/`.idata` fall past EOF. A wrong mapping that still yields in-range data is far more
+dangerous than one that crashes — nothing looks broken.
+
+### B1.1 Conclusions RETRACTED (all were raw-byte-derived)
+
+| Part I claim | Status | Correct finding |
+|---|---|---|
+| **A4: "83 of 122 `_vtbl` are not vtables"** | **RETRACTED** | With correct mapping **99/122 are genuine vtables** (88 with exclusively code pointers). |
+| **A2.3: `0x5201B8` is a DirectSound GUID tail** | **RETRACTED** | `stdBitmapRle_vtbl` = `{0x449780, 0x449800, 0x449B00}` — **3/3 code pointers**, and those three addresses are *named functions* in the symbol file (`stdBitmapRle_vtable_FUN_00449780/00449800/00449B00`). It **is** a real vtable and the DB's `pointer[3]` is **correct**. |
+| **A4.1: `dwGuiRanking_vtbl` is a float table** | **RETRACTED** | 18/40 slots are code pointers; the rest are region-marker overshoot (B2). |
+| **A5.3: 4 addresses are "NOP padding after `ret`"** | **RETRACTED** | All four contain genuine code: `0x4082D0` → `d9 44 24 04` (`fld [esp+4]`); `0x408420` → `83 ec 10 53 55 56 57` (`sub esp,0x10; push ebx/ebp/esi/edi`); `0x422E30` → `8b 44 24 04 83 ec 1c` (`mov eax,[esp+4]; sub esp,0x1C`); `0x443960` → `57 8b 3d 54 1c 54 00` (`push edi; mov edi,[0x541C54]`). These are mid-function offsets, not padding. |
+| **A5.4: "207/207 data symbols, 0 extent mismatches"** | **RETRACTED** | Re-measured properly: **40 extent mismatches** (26 vtables already corrected vs. symbol file, 14 static-syms scalars that are arrays, and others). The zero was a bracket-parsing bug in the comparison script. |
+
+**What survives from Part I** (these did not depend on raw bytes): the 207/207 *presence* and *name*
+reconciliation, the 1,319→1,311 function reconciliation, the `CRITICAL_SECTION` intactness finding
+(from Ghidra type readback), the zero-`.text`-strings finding, the overlap scan, and the §64/§69
+local-variable retraction.
+
+## B2. Root cause of the symbol-file extent defect — now definitively established
+
+Part I attributed `void*[7750]` to a one-off typo in the symbol file. **That was wrong.** The real
+rule is systematic:
+
+> **A `symbols_dw.syms` array extent is the distance from the symbol's address to the next named
+> symbol address — a region marker, not a slot count.**
+
+Measured: **119 of 122** `_vtbl` extents end *exactly* at the next named symbol address. The three
+exceptions differ only by alignment rounding (e.g. `dwGuiLoadSave_vtbl` ends `0x51E984`, next symbol
+is at `0x51E987`).
+
+The `7750` case is not an outlier but the **extreme instance of the same rule**:
+
+```
+stdBitmapRle_vtbl @ 0x5201B8, declared void*[7750]
+   0x5201B8 + 7750*4 = 0x527AD0
+   next named symbol after 0x5201B8 = dwCore_aFileExtNames @ 0x527AD0     <-- exact match
+```
+
+Corroborating structural evidence: the 122 declared `_vtbl` ranges **tile the `.rdata` region
+contiguously** (111/121 boundaries have `end == next start`), and the 10 non-tiling gaps are filled
+by `symbols_static_dw.syms` data symbols. The symbol file is partitioning address space, and then
+labelling each partition with a `void*[N]` type it never validated.
+
+**Implication:** the true vtable length is the **contiguous code-pointer prefix**, which is what the
+database already uses. This retroactively explains why 26 DB vtable extents differ from the symbol
+file — a prior session had already applied the prefix rule correctly.
+
+## B3. Corrections applied this session (all read back and verified)
+
+### B3.1 Vtable extents — 2 corrections
+
+Only entries whose tail was **definitively** non-pointer data qualified. Entries whose tail was a
+single `0x0` were deliberately **left alone**: a trailing NULL is a legitimate unimplemented-virtual
+slot, and shrinking those would have been unjustified.
+
+| Address | Symbol | Before | After | Released tail (verified floats) |
+|---|---|---|---|---|
+| `0x51E930` | `dwGuiLoadSave_vtbl` | `pointer[21]` | `pointer[20]` | `0x51E980` = `0x42B40000` (90.0) |
+| `0x51F7F0` | `dwGuiScrollBar_vtbl` | `pointer[20]` | `pointer[18]` | `0x51F838` = `0.1`, `0x51F83C` = `10.0` |
+
+Preflight confirmed the vtable symbol was the **only** named entry in each affected range. Readback
+confirmed names preserved, tails released, and neighbours intact (`dwGuiLoadSave_scn_vtbl
+pointer[6]` at `0x51E918`; `dwGuiScrollBox_vtbl pointer[18]` at `0x51F840`).
+
+### B3.2 Static symbols — 8 string-pointer arrays typed and named
+
+Each validated by resolving **every** slot to an ASCII string in the binary:
+
+| Address | Symbol | Type | Validation |
+|---|---|---|---|
+| `0x51EAD8` | `dwEnding_aVoiceNames` | `char *[3]` | 3/3 (`ENJB018.wav`…`ENJB010.wav`) |
+| `0x51EAE8` | `dwEnding_aRankNames` | `char *[3]` | 3/3 (`APPRENTICE`…`MASTER`) |
+| `0x51EF88` | `dwGuiObjectiveBtn_aRankIcons` | `char *[4]` | 4/4 (`mbmission.rle`…`MMaster_Icon.rle`) |
+| `0x51F378` | `dwGuiOptions_aSubScreenNames` | `char *[6]` | 6/6 (`optMain`…`optSetup`) |
+| `0x51F478` | `dwGuiStatsPart_aDurability` | `char *[6]` | 6/6 (`NONE`…`HIGH`) |
+| `0x51FA40` | `dwGuiStatus_rankNames` | `char *[4]` | 4/4 (`UNRANKED`…`MASTER`) |
+| `0x52BC78` | `dwDroidStats_aAnimNames` | `char *[24]` | 24/24 (`--RESERVED--`…`death`) |
+| `0x52C4AC` | `dwPart_aSoundKeywords` | `char *[93]` | 93/93 — **count corrected from 94** |
+
+Applying these replaced autogenerated `PTR_ARRAY_*` labels; each was then renamed to its
+evidence-backed symbol-file name and verified by readback.
+
+### B3.3 Two further extent corrections proven by inline ASCII
+
+The declared counts overshoot into the *adjacent string data*, which is directly observable:
+
+```
+dwPart_aAnimKeywords  declared [24], slot 23 = 0x74616564 = ASCII "dead"  -> the string "death" begins here
+dwPart_aSoundKeywords declared [94], slot 93 = 0x65736572 = ASCII "rese"  -> the string "reserved8" begins here
+```
+
+This is independent confirmation of the B2 region-marker rule from a completely different signal.
+`dwPart_aSoundKeywords` was applied at the corrected count **93**.
+
+### B3.4 Function names — 3 restored
+
+| Address | Name | Evidence |
+|---|---|---|
+| `0x414E50` | `dwCore_WorkspaceNameCleanup` | thunk: `MOV ECX, 0x53D978` (`dwCore_workspaceName`) then `JMP dwString_Free` — frees the workspace name |
+| `0x443350` | `dwCursor_TableInit` | initialises the cursor table at `0x541C68`–`0x541C94` with constants and string pointers (`0x52A0F0`, `0x52A0E4`, `0x52A0D8`) |
+| `0x443910` | `dwDisplay_StaticInit` | wrapper: `CALL dwDisplay_InitDirtyList; JMP 0x443950` |
+
+Function coverage is now **1,314 / 1,319** symbol-file addresses named (was 1,311).
+
+### B3.5 COG local variables — 6 renamed; types already correct
+
+| Function | Local | New name | Type status |
+|---|---|---|---|
+| `0x44AEF0` `sithCog_ResolveValue` | `local_8` | `valuePayload0` | `undefined4` — correct (holds `value->field_08`) |
+| `0x44AEF0` | `local_4` | `valuePayload1` | `undefined4` — correct (holds `value->field_0C`) |
+| `0x44A180` `sithCog_PopResolvedValue` | `local_10` | `resolvedValue` | `SithCogStackValue` — **already correct** |
+| `0x44AA20` `sithCog_Op_PushTyped` | `local_10` | `pushedValue` | `SithCogStackValue` — **already correct** |
+| `0x44ABC0` `sithCog_Op_IsZeroAndNegate` | `local_10` | `pushedValue` | `SithCogStackValue` — **already correct** |
+| `0x44A970` `sithCog_Op_CallNative` | `local_10` | `poppedValue` | `SithCogStackValue` — **already correct** |
+
+`valuePayload0/1` were identified from data flow: both are copied verbatim from
+`value->field_08`/`value->field_0C` into `outValue->field_08`/`field_0C`, i.e. they carry the
+8-byte payload half of a `SithCogStackValue`, **not** a stack value. Typing them as
+`SithCogStackValue` would have been wrong.
+
+The four `SithCogStackValue` types were verified through the **decompiler**, which renders
+`SithCogStackValue pushedValue;` and `SithCogStackValue resolvedValue;`. An explicit
+`set_local_variable_type` call failed with *"Data type not found: SithCogStackValue"* — a
+name-resolution limitation of that tool, not a missing type; **no correction was needed**. This is a
+further instance of `list_function_variables` reporting raw stack storage (`undefined4`, `float`,
+`unknown`) rather than the decompiler's variable type.
+
+### B3.6 Genuinely synthetic locals — correctly excluded, not exempted
+
+`extraout_EAX`, `extraout_EAX_00`, `extraout_ST0`, `extraout_ST0_00` are Ghidra's synthetic
+"extra output" registers, and register-resident `iVar1`/`uVar1`/`pvVar1`/`puVar1`/`pcVar1`/`pSVar1`/
+`iVar2`/`fVar2`/`pSVar2`/`pSVar3` are decompiler temporaries. These were classified individually on
+evidence, which is the standard the retracted §64 claim failed. The distinction now rests on
+per-variable inspection, not on a storage-class heuristic.
+
+## B4. Conflicts found and deliberately NOT "fixed"
+
+### B4.1 `dwPart_aAnimKeywords` @ `0x52BC7C` — interior alias, left undefined
+
+`symbols_static_dw.syms` declares both `dwDroidStats_aAnimNames 0x52BC78 const char*[24]` and
+`dwPart_aAnimKeywords 0x52BC7C const char*[24]`. These **overlap by 23 of 24 entries**. Byte-level
+inspection shows a single contiguous 24-entry table at `0x52BC78` terminating exactly where the
+string `"death"` begins (`0x52BCD8`).
+
+`0x52BC7C` is therefore an **interior address** of that array, not a second array. Defining it as
+`char *[24]` would have created a 23-entry overlap and destroyed the base definition. **Action: not
+applied.** The base `dwDroidStats_aAnimNames` was typed instead. Recorded as an unresolved
+symbol-file conflict; resolving which consumer intended which view needs call-site evidence.
+
+### B4.2 `dwGuiStatus_rankImages` @ `0x51FA28` — deferred
+
+Declared `const char*const[6]`, but slot 0 = `0x53D6C4` (a `.data` address, not a string); slots
+1–5 resolve to `YRscavenger.RLE`…`YRDataDisk.RLE`. Slot 0 may be filled at runtime or the base may
+be offset by one. **Deferred** — evidence gap, revisit with the consumer.
+
+### B4.3 `dwGob_critSec` — the symbol file is the *wrong* one here
+
+`symbols_static_dw.syms` declares `byte[24]`; the database has `CRITICAL_SECTION`. The database is
+**more correct** than the source. This directly demonstrates that the reported
+"`CRITICAL_SECTION` → 24-byte array" defect originates in the symbol file, and that the current
+database does not carry it.
+
+## B5. Updated completion counts
+
+| Category | Inspected | Corrected this session | Already correct | Deferred | Blocked |
+|---|---|---|---|---|---|
+| `_vtbl` declarations | 122 | **2** | 99 validated vtables + 21 needing no change | 0 | 0 |
+| Static symbols | 41 | **8** (typed+named) + 2 count-corrected | 28 | 1 (`rankImages`) | 1 (`aAnimKeywords`, interior alias) |
+| Function names | 1,319 | **3** | 1,309 | 4 (mis-aligned addresses, see B1.1) | 0 |
+| COG locals | ~34 functions | **6 renamed** | 4 types already correct | remaining stack locals in `0x44A1E0/260/2E0/AA80/AB80/AC90` | 0 |
+| Vtable extents (Part I claims) | — | — | — | — | — |
+
+**Correction of Part I's framing:** Part I reported "83 not vtables" as a finding. The honest
+statement is that **no vtable in this binary was found to be a non-vtable**; the apparent failures
+were an artefact of reading the file at wrong offsets, compounded by symbol-file region markers.
+
+## B6. Methodological lessons recorded
+
+1. **Never assume `raw_offset = VA − ImageBase`.** Always map through the PE section table, and
+   *validate the mapping against known content before drawing conclusions*. Here, one known string
+   would have caught it immediately.
+2. **A wrong mapping that still lands in-range is more dangerous than one that faults** — it produces
+   plausible data and confident wrong conclusions.
+3. **A zero result is a bug suspect.** "0 mismatches", "0 arrays", "0 vtables" each turned out to be
+   a parser or mapping defect in this project. Validate any zero against a known-positive case.
+4. **Treat inherited conclusions as a to-verify list.** Part I's A4/A2.3/A5.3/A5.4 all failed
+   re-measurement; the retraction cost far less than acting on them would have.

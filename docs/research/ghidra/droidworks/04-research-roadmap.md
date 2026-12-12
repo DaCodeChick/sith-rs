@@ -194,7 +194,10 @@ and "modified engine" is **not** established by naming alone.
 | Initial | Parameter/local work sequenced *after* data symbols | Capability untested; avoid destructive prototype edits before the name-preservation gate is established |
 | Milestone 2 | P1 and P2 marked complete; new post-audit queue added as §2.1 | 207/207 data symbols applied; mutation gate passed; 34 COG functions enriched |
 | Milestone 2 | COG opcode/encoding and `DAT_00693210` open questions closed as RESOLVED/VERIFIED | Interpreter fully characterised at `0x449FC0`–`0x44AD40`; global symbol table typed |
-| **Integrity audit** | **P1 vtable assumption withdrawn — only 39/122 `_vtbl` declarations are real vtables** | Slot-by-slot validation against raw binary bytes found float/data/GUID tables at the other 83 addresses |
+| **Integrity audit** | ~~only 39/122 `_vtbl` declarations are real vtables~~ **RETRACTED — 99/122 are genuine** | Part II §B1: the audit read the binary at `VA−ImageBase` instead of mapping via the PE section table; for `.text`/`.rdata` the `0xC00` delta still returned plausible in-range bytes. Corrected by validating the mapping against a known string |
+| **Recovery session** | Symbol-file extent rule proven: `void*[N]` = **distance to next named symbol**, not a slot count | 119/122 `_vtbl` extents end exactly at the next symbol; `0x5201B8`+31000 = `dwCore_aFileExtNames`; overshoot slots contain the adjacent string data's ASCII |
+| **Recovery session** | 2 vtable extents corrected, 8 static arrays typed+named, 3 functions named, 6 COG locals renamed | All read back and verified; function coverage 1,311 → 1,314 / 1,319 |
+| **Recovery session** | `dwPart_aAnimKeywords`@`0x52BC7C` recorded as an **interior alias**, not applied | Overlaps `dwDroidStats_aAnimNames` by 23/24 entries |
 | **Integrity audit** | "318 syms addresses lack functions" revised to a measured **4**, flagged as counting-method unknown | Direct reconciliation of all 1,319 function symbols |
 | **Integrity audit** | New blocker recorded: `symbols_dw.syms` extents are untrustworthy | Root cause of the `void*[7750]` defect and of the 83 mis-declared vtables |
 | **Integrity audit** | §64/§69 local-variable exemption retracted; ~20 locals reclassified exempt → deferred | `list_function_variables` shows real stack-backed locals; storage class is not exemption evidence |

@@ -64,3 +64,11 @@ at the recorded revision. No file in it was modified during this research.
 characterised, the database has been audited for collateral damage, and both originally reported
 defects are closed. See `droidworks/06-milestone2-integrity-audit.md` for the audit ledger and for
 the five proposed actions awaiting authorization. **Milestone 3 has not been started.**
+## Correction notice (recovery session)
+
+`droidworks/06-milestone2-integrity-audit.md` **Part I** contained raw-byte conclusions that were
+**retracted in Part II** after the audit was found to read the binary at `VA − ImageBase` instead of
+mapping through the PE section table. Part I remains in the file unaltered for provenance; **Part II
+is authoritative.** Headline corrections: 99/122 (not 39) declared vtables are genuine, `0x5201B8`
+is a real vtable, and the symbol-file `void*[N]` extents are proven to be "distance to next symbol"
+region markers rather than slot counts.
