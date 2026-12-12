@@ -1716,3 +1716,93 @@ faithful reimplementation must reproduce it.
 `SITHCOG_OP_CMP_0F`…`SITHCOG_OP_CMP_13` replaced with `SITHCOG_OP_GREATER`, `SITHCOG_OP_LESS`,
 `SITHCOG_OP_EQUAL`, `SITHCOG_OP_LESS_OR_EQUAL`, `SITHCOG_OP_GREATER_OR_EQUAL`. These are the last
 positional names left in the opcode enum other than `SITHCOG_OP_PAYLOAD_ADD` (opcode `0x04`).
+
+## 51. Opcode `0x04` — RESOLVED (was the sole HYPOTHESIS)
+
+### Instruction-level reading of the handler @ `0x44AB80`
+
+```
+0044ab8a: CALL 0x0044a260     ; sithCog_PopAsNumber   → EAX = float
+0044ab92: MOV  EDI, EAX
+0044ab95: CALL 0x0044a2e0     ; sithCog_PopAsPayload  → EAX = payload
+0044ab9a: ADD  EAX, EDI       ; payload + number
+0044ab9f: MOV  dword ptr [ESP+0xc], EAX       ; result value
+0044aba9: MOV  dword ptr [ESP+0x10], 0x1      ; result TYPE = 1
+0044abb1: CALL 0x0044a710     ; sithCog_PushValue(&{type=1, value})
+```
+
+The competing interpretation is eliminated outright: the result tag is a **literal immediate `1`**
+written by a dedicated `MOV`, not a value carried over from either operand and not a copy of a
+popped tag. There is no read of a type field into that slot anywhere in the handler.
+
+Note the pop order — `PopAsNumber` runs **first**, so it consumes the **top**; `PopAsPayload` runs
+second, so it consumes the **deeper** value.
+
+### What type 1 means — settled by `sithCog_ResolveValue` @ `0x44AEF0`
+
+```c
+if (val[0] == 1) {                                     /* SYMBOL_REF */
+    sym = sithCogParse_SymbolByIndex(*(cog + 0x94), val[1]);
+    val = sym + 4;                                     /* → value block at symbol+0x04 */
+}
+if (val[0] == 0) {                                     /* VERB */
+    out.type  = 3;                                     /* reported as INT  */
+    out.value = val[1];                                /* the function pointer */
+} else {
+    out = copy of val[0..3];
+}
+```
+
+Type `1` is unambiguously a **symbol reference**: the payload is used as a *symbol index*, and the
+resolver substitutes the referenced symbol's value block. A second, independent fact falls out — a
+type `0` (verb) value resolves to **type 3 carrying the function pointer**, which is why a verb can
+participate in integer contexts at all.
+
+### Symbol lookup — `sithCogParse_SymbolByIndex` @ `0x464410`
+
+```c
+if (index >= 0x100) { index -= 0x100; table = SithCogSymbolTable_00693210.symbols; }
+if (table == NULL || table->count <= index) return NULL;
+return table->symbols + index * 0x1C;
+```
+
+Confirms the two-scope scheme **and** adds a bounds check against the table count that was previously
+only inferred from the stride.
+
+### Conclusion
+
+Opcode `0x04` = **ADD_TO_SYMBOL_REF**:
+
+> pops a number from the top and a `SYMBOL_REF` payload from beneath it, computes
+> `payload + number`, and pushes the result re-tagged as `SYMBOL_REF` — **without dereferencing it**.
+
+It is index arithmetic on symbol references: `symbolref(i) + n → symbolref(i+n)`. The
+`sithCog_PopAsPayload` gate (`payload if type == 1, else 0`) is exactly what makes the operation
+total — a non-symbol-ref operand contributes `0` rather than trapping.
+
+`SithCogValueType.SITHCOG_VALUE_SYMBOL_REF` is therefore now *load-bearing*: it was previously an
+unverified label, and the opcode-0x04 puzzle was only resolvable once it was established.
+
+### `SithCogSymbol` layout re-verified, left unchanged
+
+Read back from the database rather than assumed:
+
+```
++0x0000 [ 4] undefined4          field_00   (unknown — not a name)
++0x0004 [16] SithCogSymbolValue  value      (type @+0x04, payload @+0x08)
++0x0014 [ 4] undefined4          field_14
++0x0018 [ 4] char *              name
+```
+
+This **disproves my working guess that `name` sat at `+0x00`** — it is at `+0x18`. The existing
+struct already matches the code exactly (`ResolveValue`'s `sym + 4` is precisely the `value` field),
+so it was left untouched. Recorded here because it is a case where checking the database before
+editing prevented a plausible-but-wrong change.
+
+### Enum updated
+
+`SITHCOG_OP_PAYLOAD_ADD` → `SITHCOG_OP_ADD_TO_SYMBOL_REF`.
+
+**The opcode enum now contains no positional names and no guessed semantics** apart from the
+deliberately absent `0x1E`. Every one of the 21 reachable opcodes has a meaning derived from binary
+evidence.
