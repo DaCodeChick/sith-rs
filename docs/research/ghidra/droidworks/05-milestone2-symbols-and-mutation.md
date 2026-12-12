@@ -1340,3 +1340,95 @@ That is an observation about the current disassembly, not a claim about intended
 Cumulative COG functions named: **26**. Of the 20 distinct handlers reachable from the dispatch
 switch, **16 now carry semantic names**; the remaining four are `FUN_0044AB80` (opcode 4,
 HYPOTHESIS), `FUN_0044A850`, `FUN_0044A870` and `FUN_0044A1E0`-adjacent helpers.
+
+## 40. Call/return stack and frame layout
+
+### `sithCog_PushCallFrame` @ `0x44A870`
+
+```c
+if (*(cog + 0x90) != 4) {                       /* depth limit 4 */
+    d = *(cog + 0x90);
+    *(cog + (d + 5) * 0x10) = cog[0x10];        /* = cog + 0x50 + d*16  + 0x00 */
+    *(cog + d * 0x10 + 0x54) = cog[0x0C];       /* frame + 0x04 = execution state   */
+    *(cog + d * 0x10 + 0x58) = cog[0x14];       /* frame + 0x08 */
+    *(cog + d * 0x10 + 0x5c) = cog[0x38];       /* frame + 0x0C = message id        */
+    *(cog + 0x90) = d + 1;
+}
+```
+
+`(d+5)*0x10` normalises to `d*0x10 + 0x50`, so the frame base is `cog + 0x50`:
+
+```c
+struct SithCogCallFrame {          /* 16 bytes */
+    undefined4 saved_10;           /* +0x00  from cog+0x10 */
+    undefined4 savedState_0C;       /* +0x04  from cog+0x0C (execution state) */
+    undefined4 saved_14;           /* +0x08  from cog+0x14 */
+    undefined4 savedMessageId_38;   /* +0x0C  from cog+0x38 (current message id) */
+};
+```
+
+**The layout is self-confirming:** 4 frames × 16 bytes = 64 bytes occupies `0x50`–`0x90`, and the
+depth counter sits at exactly `0x90`. The call stack and its counter are contiguous, and the array
+ends precisely where the counter begins — an internal consistency check that the frame stride, count
+and base are all right.
+
+### Revised cog-instance map
+
+| Offset | Role | Source |
+|---|---|---|
+| `0x00` | script record pointer | dereferenced everywhere |
+| `0x04` | flags (trace/disabled/paused) | `sithCog_DeliverMessage` |
+| `0x0C` | execution state (0, 1, 4) | dispatch loop; saved in frames |
+| `0x10` | program counter | `sithCog_FetchOpcode` |
+| `0x14` | (saved across calls) | `sithCog_PushCallFrame` |
+| `0x24`…`0x34` | message arguments | `sithCog_DeliverMessage` |
+| `0x38` | current message id | `sithCog_DeliverMessage` |
+| `0x50` | **call frame array** (4 × 16 B) | `sithCog_PushCallFrame` |
+| `0x90` | **call depth counter** (limit 4) | `sithCog_PushCallFrame` |
+| `0x94` | cog-local symbol table | `Op_CallNative`, `Op_SetSymbolValue` |
+| `0x98` | value stack base (64 × 16 B) | push/pop |
+| `0x498` | value stack depth | push/pop |
+| `0x49C` | instance name | trace strings |
+
+### `sithCog_ClearValueStack` @ `0x44A850`
+
+```c
+if (*(cog + 0x498) != 0) *(cog + 0x498) = 0;
+```
+
+Resets the **value** stack only — it does not touch the call depth at `0x90`. Used in the
+execution-entry state machine when starting a fresh handler (state 0 path).
+
+### `sithCog_PopResolvedValue` @ `0x44A180`
+
+```c
+if (!sithCog_PopValue(cog, slot)) return 0;
+resolved = sithCog_ResolveValue(&out, cog, slot);
+copy 4 dwords resolved → slot;
+return 1;
+```
+
+Pop-and-resolve in one step. Used by `sithCog_Op_SetSymbolValue`, which is why that opcode can write
+a fully resolved 16-byte value into the target symbol.
+
+## 41. Mutations applied (this section)
+
+| Item | Address | Action | Verified |
+|---|---|---|---|
+| `sithCog_ClearValueStack` | `0x44A850` | renamed | yes |
+| `sithCog_PushCallFrame` | `0x44A870` | renamed | yes |
+| `sithCog_PopResolvedValue` | `0x44A180` | renamed | yes |
+| `SithCogCallFrame` | — | struct (16 B, 4 fields) | yes |
+
+Cumulative COG functions named: **29**.
+
+## 42. Remaining COG gaps (honest list)
+
+1. Opcode `0x04` semantics — HYPOTHESIS only (§32, §34).
+2. Opcodes `0x16`–`0x19` — share a handler with the verified AND/OR but individual cases unread.
+3. Comparison operand order for `0x0F`–`0x13` (§31).
+4. `FUN_0044A0E0` state machine — what states 0/1/4 mean and how suspension resumes.
+5. The **return** path: opcode `0x1D` calls `FUN_0044A9D0` → `FUN_0044A8D0`, which should pop a call
+   frame; `FUN_0044A8D0` has not been read.
+6. Script record beyond `+0x24`/`+0x28`/`+0x30`/`+0x34`/`+0x38`.
+7. Value type `4` meaning.
