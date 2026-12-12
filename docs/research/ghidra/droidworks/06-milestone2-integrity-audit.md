@@ -753,6 +753,31 @@ name-resolution limitation of that tool, not a missing type; **no correction was
 further instance of `list_function_variables` reporting raw stack storage (`undefined4`, `float`,
 `unknown`) rather than the decompiler's variable type.
 
+### B3.5b Remaining COG locals completed (8 further renames)
+
+The deferred set from B3.5 was completed in the same session. Types were verified as **already
+correct** (`SithCogStackValue`) in every case; only names were missing.
+
+| Function | Local | New name | Role evidence |
+|---|---|---|---|
+| `0x44A1E0` `sithCog_PopValueAsFloat` | `local_20` | `poppedValue` | argument to `sithCog_PopValue` |
+| `0x44A1E0` | `local_10` | `resolvedValue` | argument to `sithCog_ResolveValue` |
+| `0x44A260` `sithCog_PopAsNumber` | `local_14` | `poppedValue` | argument to `sithCog_PopValue` |
+| `0x44A260` | `local_24` | `resolvedValue` | argument to `sithCog_ResolveValue` |
+| `0x44A2E0` `sithCog_PopAsPayload` | `local_10` | `poppedValue` | reads `.type`/`.value` after pop |
+| `0x44AA80` `sithCog_Op_PushInline12` | `local_10` | `pushedValue` | built from script words, passed to `PushValue` |
+| `0x44AB80` `sithCog_Op_AddToSymbolRef` | `local_10` | `pushedValue` | passed to `PushValue` |
+| `0x44AC90` `sithCog_Op_LogicalOp` | `local_10` | `pushedValue` | passed to `PushValue` |
+
+A **consistent semantic convention** now holds across the VM: `poppedValue` is whatever
+`sithCog_PopValue` wrote, `resolvedValue` is the output of `sithCog_ResolveValue`, and `pushedValue`
+is the argument to `sithCog_PushValue`. These names were derived from each variable's actual data
+flow, not from storage class.
+
+**Regression sweep:** all 14 touched functions were re-read. Zero remaining generic `param_N` and
+zero remaining unnamed `local_*`. Every one of the 16-byte stack locals renders as
+`SithCogStackValue` in the decompiler.
+
 ### B3.6 Genuinely synthetic locals — correctly excluded, not exempted
 
 `extraout_EAX`, `extraout_EAX_00`, `extraout_ST0`, `extraout_ST0_00` are Ghidra's synthetic
@@ -795,7 +820,7 @@ database does not carry it.
 | `_vtbl` declarations | 122 | **2** | 99 validated vtables + 21 needing no change | 0 | 0 |
 | Static symbols | 41 | **8** (typed+named) + 2 count-corrected | 28 | 1 (`rankImages`) | 1 (`aAnimKeywords`, interior alias) |
 | Function names | 1,319 | **3** | 1,309 | 4 (mis-aligned addresses, see B1.1) | 0 |
-| COG locals | ~34 functions | **6 renamed** | 4 types already correct | remaining stack locals in `0x44A1E0/260/2E0/AA80/AB80/AC90` | 0 |
+| COG locals | ~34 functions | **14 renamed** | 12 types already correct | 0 | 0 |
 | Vtable extents (Part I claims) | — | — | — | — | — |
 
 **Correction of Part I's framing:** Part I reported "83 not vtables" as a finding. The honest
