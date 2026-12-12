@@ -446,3 +446,42 @@ Function name coverage **1,311 → 1,314 / 1,319**.
 ### Note
 `dwGob_critSec` @ `0x6B6240`: symbol file says `byte[24]`, DB says `CRITICAL_SECTION`. **The DB is
 more correct than the source.**
+
+---
+
+## Milestone 3 — resource system and GOB archives
+
+Full detail: `droidworks/07-milestone3-resource-system.md`.
+
+### GOB format — VERIFIED against 5,616 directory entries in all four original archives
+12-byte header (`"GOB "`, version **20** only, `entryTableOffs`=12), `numFiles` @ `0x0C`, then
+`numFiles` × **136-byte** records `{u32 fileOffset; i32 fileSize; char fname[128]}` at `0x10`.
+Data region begins immediately after the last record; offsets are contiguous, non-overlapping, and
+the final entry ends exactly at EOF. No compression/encryption/alignment padding observed.
+
+**Correction:** the name is NOT at offset 0 — offset/size precede it. An earlier parse assuming the
+reverse produced a plausible but wrong layout with an unexplained 8-byte tail discrepancy.
+
+### Resolution model — VERIFIED (no cross-archive search exists)
+`dwGob_Open` (critsec) → `strstr(path,".GOB")` case-sensitive → split at **last** `\` (verified
+`STD`+backward scan) → `dwGob_LoadArchive(dir)` matches an **exact directory string** across
+**12 lazy slots** (64 handles each) → `stdGob_FileOpen` **lowercases** the basename and looks it up
+in a **1024-bucket** hash whose keys are **basenames with the directory prefix stripped**.
+**First entry wins** on duplicate keys (guarded insert). Handles: 256 × 12 B, linear scan.
+
+### Mutations applied (all read back; project saved)
+- Types `/dw`: `stdGobHeader`(12), `stdGobDiskEntry`(136), `GobFileHandle`(16), **`Gob`(172)**,
+  enum `dwGobHandleKind`.
+- 8 function renames: `stdGob_Startup/Load/FileClose/FileSeek/FileTell/FileEOF/FileRead/FileGets`.
+- 4 prototypes incl. `stdGob_LoadEntry(Gob*,char*,int,int)`; propagation confirmed in
+  `dwGob_LoadArchive`.
+- `dwGobHandle.field_04→bTextMode`, `field_08→pHandle` (from data-flow evidence).
+
+### Corrected premises
+`0x527BA8` is an **InstallShield file-type table**, not a runtime archive list. `0x53E710` is
+`dwGob_apArchives` (12 ptrs), not owned-name storage. `0x53DA70` conflicts with the 260-byte
+scratch buffer at `0x53DA08` — deferred.
+
+### Zero cross-archive duplicates
+All 5,616 basenames are globally unique, so archive precedence is both absent by design and
+unobservable from shipped data. Two intra-`dwCD.gob` duplicates exist and are resolved first-wins.
