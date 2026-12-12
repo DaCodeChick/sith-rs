@@ -1131,3 +1131,107 @@ the clearest open question in the VM and the natural next target.
 Cumulative COG functions now named: **17** (3 from §12.3, 6 from §23, 3 from §27, 3 here, plus
 `sithCog_RegisterFunction`, `sithCogParse_AddSymbol`, `sithCogParse_SetSymbolValue`,
 `sithCogParse_FindSymbol`).
+
+## 34. Stack primitives and the opcode-4 question, sharpened
+
+### `sithCog_PopValue` @ `0x44A920` — the exact counterpart to push
+
+```c
+if (*(cog + 0x498) == 0) return 0;         /* empty */
+depth -= 1;  *(cog + 0x498) = depth;
+entry = (uint32 *)(cog + 0x98) + depth * 4; /* 16-byte slot */
+copy 4 dwords to caller;
+return 1;
+```
+
+Confirms push/pop symmetry on the same base (`0x98`), stride (`0x10`) and depth counter (`0x498`),
+with an **underflow guard** that `sithCog_PushValue` does not need. Every "pop" reading in this
+document is this function or a typed wrapper over it.
+
+### `sithCog_PopAsNumber` @ `0x44A260`
+
+```c
+pop(cog, &slot);
+v = sithCog_ResolveValue(&out, cog, &slot);
+if (v->type == 2) return (float)(int)ROUND((float)v->value);  /* float → ROUNDED to int */
+if (v->type == 3) return (float)v->value;                      /* int   → widened */
+return -NAN;
+```
+
+Not a plain float read: **type 2 values are rounded to an integer** before being returned as a float.
+So this helper is "pop as an integer-valued number", which matters for any reimplementation of the
+arithmetic — a COG float fed into a numeric context is truncated, not used at full precision.
+
+### `sithCog_PopAsPayload` @ `0x44A2E0`
+
+```c
+pop(cog, &slot);                     /* slot.type, slot.payload */
+if (!ok) return 0;
+return (slot.type == 1) ? slot.payload : 0;
+```
+
+Returns the raw payload **only when the tag is 1**, else zero.
+
+### Opcode `0x04` — conflict narrowed, not closed
+
+```c
+num  = sithCog_PopAsNumber(cog);    /* numeric, rounded */
+pay  = sithCog_PopAsPayload(cog);   /* payload iff tag == 1, else 0 */
+result = pay + (int)num;
+push({ type = 1, payload = result });
+```
+
+With both operands now characterised, the shape is: *add an integer-valued number to a tag-1 payload
+and re-push as tag 1.* That is coherent **if** tag 1 is a general reference/handle type whose payload
+is an index that may be offset arithmetically — which would also explain opcode `0x03` pushing tag 1
+directly, and tags 1 being accepted as a symbol index by opcodes `0x05`/`0x06`.
+
+It remains a **HYPOTHESIS**. The competing reading (that opcode `0x04` is unrelated to symbol
+references and tag 1 is context-dependent) is not excluded. Resolving it needs the unanalysed
+opcodes `0x0D`/`0x0E`/`0x14`–`0x1C`/`0x1F`, which are the next targets. Recording it as open rather
+than picking the more convenient reading.
+
+## 35. Mutations applied (this section)
+
+| Item | Address | Action | Verified |
+|---|---|---|---|
+| `sithCog_PopValue` | `0x44A920` | renamed | yes |
+| `sithCog_PopAsNumber` | `0x44A260` | renamed | yes |
+| `sithCog_PopAsPayload` | `0x44A2E0` | renamed | yes |
+
+Cumulative COG functions named: **20**.
+
+## 36. COG execution — consolidated model
+
+```
+script record (cog+0x00)
+  +0x24  instruction array base  (dword elements)
+  +0x28  instruction count
+  +0x30  message-handler count
+  +0x34  message-handler table   (12-byte entries: messageId@+0, startPc@+4)
+
+cog instance
+  +0x04  flags      bit0 trace, bit1 disabled, bit4 paused
+  +0x0C  execution state (observed 0, 1, 4)
+  +0x10  program counter (dword index)
+  +0x24..+0x34  message arguments
+  +0x38  current message id
+  +0x94  cog-local symbol table
+  +0x98  value stack base (64 x 16 bytes; oldest evicted when full)
+  +0x498 stack depth
+  +0x49C instance name
+
+flow
+  sithCog_DeliverMessage(cog, msg, args…)
+      → scan handler table for msg
+      → seed PC from handler.startPc, park msg id at +0x38
+      → FUN_0044A0E0 → state transitions → sithCog_RunOpcodeLoop
+
+  sithCog_RunOpcodeLoop
+      while (state == 1)
+          op = sithCog_FetchOpcode()          /* instrs[PC++], 0x1D if out of range */
+          switch (op) { … }                   /* 20 named handlers */
+```
+
+Value tag dispatch is central: `0` verb, `1` symbol reference, `2` float, `3` int, `4` unknown,
+`5` inline-12. Opcodes `0x05`/`0x06` gate on tag 1, `0x08`–`0x0C` on tags 2/3.
