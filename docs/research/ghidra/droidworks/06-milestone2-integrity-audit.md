@@ -106,6 +106,23 @@ The DB no longer carries the 7,750 extent. Neighbors are intact and non-overlapp
 
 **Status: ALREADY REPAIRED.** The destructive extent is gone.
 
+### A2.2.1 No other oversized array exists (inherited claim re-measured)
+
+A prior record asserted that no array in the database has ≥ 64 elements except `dwGobHandle[256]`
+and `ushort[256]`. That number was **re-measured from the full 13,226-entry inventory** rather than
+accepted:
+
+```
+Arrays with >= 64 ELEMENTS: exactly 2
+   0x53DB10  dwGobHandle[256]   dwGob_aHandles        (3072 bytes)
+   0x6AFDE0  ushort[256]        dwColormap_aPalette16 ( 512 bytes)
+Maximum pointer-array (vtable) extent anywhere in the DB: 54
+   0x51E9B8  pointer[54]  dwWorkshopDroidEditor_vtbl
+```
+
+**CONFIRMED.** The claim holds, which independently corroborates that the `7750` extent was removed
+rather than merely relocated: no array of comparable size exists anywhere else in the database.
+
 ### A2.3 Residual issue — SOURCE-DEFECT, not damage
 
 The repaired extent is still **semantically wrong**, and this must not be mistaken for a clean
