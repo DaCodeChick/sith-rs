@@ -1936,3 +1936,34 @@ argument/return/stack contract; exact overflow and underflow behaviour; heap ver
 - Value type `4` — no consumer found; every resolution path branches only on 0, 1, 2, 3.
 - Script record beyond the five known offsets.
 - Suspension beyond the `paused` flag (`0x10`): no resume path located independently of message delivery.
+
+## 56. Enrichment applied this section (Ghidra, read back and verified)
+
+| Item | Action | Verification |
+|---|---|---|
+| `SithCogOpcode` enum | recreated; all 21 reachable opcodes carry evidence-derived names | `get_data_type` → 31 values, no positional names |
+| `SithCogStackValue` | struct created (16 B: `type`, `value`, `field_08`, `field_0C`) | create returned size 16 |
+| `sithCog_Op_CallNative` @ `0x44A970` | program-local comment: native contract | **comment visible in `get_pseudocode` output** |
+| `sithCog_PushValue` @ `0x44A710` | comment: silent eviction on overflow | set confirmed |
+| `sithCog_PopValue` @ `0x44A920` | comment: non-destructive underflow guard | set confirmed |
+
+Two limits recorded rather than worked around:
+
+- `create_typedef` for `SithCogNativeFn` **failed** — `base_type` resolves by name only and rejects the
+  literal `void (*)(void *)` ("Base type not found"). The native calling convention is therefore
+  captured in the comment on `sithCog_Op_CallNative` instead of as a reusable type. Not retried.
+- `SithCogStackValue` has **no application site yet**. The value stack lives at `cog+0x98` inside a
+  heap-allocated instance, so there is no global address to attach it to. It exists for future use;
+  it is *created*, not *applied*, and is not counted as applied enrichment.
+
+`save_project` → `saved_files: 1`.
+
+## 57. Open items carried forward
+
+1. Pointer-table geometry at `0x52A8B4` — reading disproved in §54, replacement unknown.
+2. Value type `4` — no consumer; all resolution paths branch only on 0–3.
+3. Script record extents beyond `+0x24`/`+0x28`/`+0x30`/`+0x34`/`+0x38`.
+4. Suspension/resumption beyond the `paused` flag.
+5. `SithCogNativeFn` as a real type (blocked by the `create_typedef` parser limitation above).
+6. Backlog unchanged and still deliberately un-invented: `dwWidget`, `dwRect`, `dwAnimBase` completion,
+   `HostServices` total size, `dwGobHandle` fields 1–2, the six `dwSith_pfnPrev*` hook signatures.
