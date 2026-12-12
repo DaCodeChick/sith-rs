@@ -1008,3 +1008,126 @@ jump; instance flags; the two-scope symbol namespace; how natives are represente
 4. Suspension/resumption beyond the paused flag; the state machine values 0/1/4.
 5. Script record layout beyond `+0x24`, `+0x28`, `+0x30`, `+0x34`, `+0x38`.
 6. Type `1` value semantics beyond "symbol reference".
+
+## 29. Native invocation — the call site (closes §28 item 1)
+
+### `sithCog_Op_CallNative` @ `0x44A970` (opcode `0x05`)
+
+```c
+ok = sithCog_PeekValue(cog, &top);                 /* FUN_0044A920 */
+if (ok && top.type == 1) {                         /* must be a symbol reference */
+    sym = sithCogParse_SymbolByIndex(*(cog + 0x94), top.index);
+    if (sym && sym->value.type == 0                /* COG_TYPE_VERB */
+             && sym->value.value != NULL) {
+        ((void (*)(void *))sym->value.value)(cog);  /* <-- the native call */
+    }
+}
+```
+
+The verb is dispatched by **peeking** the top of the stack (it is not popped here), requiring type 1
+(symbol reference), and calling through `symbol->value.value` with **the cog instance as the single
+argument**.
+
+This resolves the apparent contradiction left open in §26: `sithCog_ResolveValue` hands a verb back
+as an *integer*, but that path is for reading a verb as a value. Actual invocation goes through this
+opcode, which calls the pointer directly.
+
+Corroborating check: `dwCog_EnableEscape` (`0x408D40`) decompiles to `void (void)` writing a global.
+A callee that ignores its argument is consistent with a cdecl call passing the cog pointer; DW verbs
+commonly act on globals rather than on the passed context.
+
+### `sithCog_Op_SetSymbolValue` @ `0x44AC20` (opcode `0x06`)
+
+```c
+ok = popValue16(cog, &val);                        /* FUN_0044A180 - pops 16 bytes */
+ok = sithCog_PeekValue(cog, &top);                 /* FUN_0044A920 */
+if (ok && top.type == 1) {
+    sym = sithCogParse_SymbolByIndex(*(cog + 0x94), top.index);
+    sym->value.type  = val.type;                   /* +0x04 */
+    sym->value.value = val.value;                  /* +0x08 */
+    sym->value.f0C   = val.f0C;                    /* +0x0C */
+    sym->value.f10   = val.f10;                    /* +0x10 */
+}
+```
+
+This is **cog variable assignment** — it writes the full 16-byte tagged value into a referenced
+symbol. It confirms the `SithCogSymbolValue` layout independently of the parse-time path: the four
+dwords land at symbol offsets `0x04`–`0x10`, exactly as `sithCogParse_SetSymbolValue` writes them.
+
+### `sithCog_Op_PushInline12` @ `0x44AA80` (opcode `0x07`)
+
+```c
+p = instrs + PC * 4;
+local_c = p[0];  local_8 = p[1];  local_4 = p[2];  /* three inline dwords */
+PC += 3;                                            /* consumes 3 dwords = 12 bytes */
+local_10 = 5;                                       /* value type 5 */
+sithCog_PushValue(cog, &local_10);
+```
+
+The **only opcode so far observed to advance the PC by more than one dword**. It inlines 12 bytes of
+immediate data and pushes them tagged as type **5**. So the instruction stream is not uniformly
+one-dword-per-instruction: opcodes may carry inline operand blocks, and the fetch helper alone cannot
+determine instruction length.
+
+## 30. Revised value-type table
+
+`SithCogValueType` enum updated in Ghidra. Provenance per member:
+
+| Value | Meaning | Evidence | Confidence |
+|---|---|---|---|
+| `0` | verb / native | `sithCog_RegisterFunction` stores it; `Op_CallNative` tests it | **VERIFIED** |
+| `1` | symbol reference | tested in `Op_CallNative`, `Op_SetSymbolValue`; triggers lookup in `ResolveValue` | **VERIFIED** |
+| `2` | float | `PopValueAsFloat` converts it; arithmetic results carry it | **VERIFIED** |
+| `3` | int | `PopValueAsFloat` uses it raw; comparisons produce it | **VERIFIED** |
+| `4` | unclassified | appears as a tag; meaning not established | **UNKNOWN** |
+| `5` | inline 12-byte literal | produced by opcode `0x07` | **CORROBORATED** |
+
+Note the earlier reading of type 1 as merely "unknown" is superseded: it is the symbol-reference tag.
+
+## 31. Opcode table (current)
+
+| Opcode | Handler | Meaning | Confidence |
+|---|---|---|---|
+| `0x00` | *(break)* | terminate dispatch loop | **VERIFIED** |
+| `0x01`–`0x03` | `sithCog_Op_PushTyped` | push typed constant (maps 1→3, 2→2, 3→1) | **VERIFIED** mechanism |
+| `0x04` | `FUN_0044AB80` | pops two, combines, pushes type 1 | **HYPOTHESIS** — see §32 |
+| `0x05` | `sithCog_Op_CallNative` | call a native verb | **VERIFIED** |
+| `0x06` | `sithCog_Op_SetSymbolValue` | assign a cog variable | **VERIFIED** |
+| `0x07` | `sithCog_Op_PushInline12` | push 12 inline bytes, PC += 3 | **VERIFIED** |
+| `0x08`–`0x0C` | `sithCog_Op_ArithAndCompare` | float add/sub/mul/div/convert | **VERIFIED** |
+| `0x0F`–`0x13` | `sithCog_Op_ArithAndCompare` | comparisons → int 0/1 | **VERIFIED** values, order unresolved |
+| `0x0D`,`0x0E` | `FUN_0044ABC0` | not analysed | UNKNOWN |
+| `0x14`–`0x19` | `FUN_0044AC90` | not analysed | UNKNOWN |
+| `0x1A`–`0x1C` | `FUN_0044AB30`/`AB00`/`AB60` | not analysed | UNKNOWN |
+| `0x1D` | `FUN_0044A9D0` | return / unwind ("Returned from depth %d") | **CORROBORATED** |
+| `0x1F` | `FUN_0044AAD0` | not analysed | UNKNOWN |
+
+## 32. A conflict recorded rather than smoothed over
+
+Opcode `0x04` pushes **type 1**, which §30 establishes as the symbol-reference tag — yet its body is
+arithmetic:
+
+```c
+fVar1 = FUN_0044A260(cog);      /* pop as float  */
+uVar2 = FUN_0044A2E0(cog);      /* pop as uint   */
+local_c = uVar2 + (int)fVar1;
+local_10 = 1;                   /* pushes type 1 */
+```
+
+Either type 1 means something different in this context, or `FUN_0044A260`/`FUN_0044A2E0` are not
+plain numeric pops, or the pushed "index" is itself the result of an addressing computation. I have
+**not** resolved this and have labelled the opcode HYPOTHESIS rather than inventing a meaning. It is
+the clearest open question in the VM and the natural next target.
+
+## 33. Mutations applied (this section)
+
+| Item | Address | Action | Verified |
+|---|---|---|---|
+| `sithCog_Op_CallNative` | `0x44A970` | renamed | yes |
+| `sithCog_Op_SetSymbolValue` | `0x44AC20` | renamed | yes |
+| `sithCog_Op_PushInline12` | `0x44AA80` | renamed | yes |
+| `SithCogValueType` | — | recreated with 5 values (0–5) | yes |
+
+Cumulative COG functions now named: **17** (3 from §12.3, 6 from §23, 3 from §27, 3 here, plus
+`sithCog_RegisterFunction`, `sithCogParse_AddSymbol`, `sithCogParse_SetSymbolValue`,
+`sithCogParse_FindSymbol`).
