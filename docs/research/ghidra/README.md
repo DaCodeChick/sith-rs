@@ -16,6 +16,8 @@ architecture; the reconstruction language (Rust) is out of scope for this phase.
 | [droidworks/02-compiler-runtime-middleware.md](droidworks/02-compiler-runtime-middleware.md) | R2 — compiler, CRT, middleware, third-party | Current |
 | [droidworks/03-cog-scripting.md](droidworks/03-cog-scripting.md) | R4 — COG subsystem anchors and native registration | Current |
 | [droidworks/04-research-roadmap.md](droidworks/04-research-roadmap.md) | Prioritized next steps, open questions, blockers | Current |
+| [droidworks/05-milestone2-symbols-and-mutation.md](droidworks/05-milestone2-symbols-and-mutation.md) | **Milestone 2:** function-name recovery to 1311/1319 (99.4%); false-string defect at `0x415130`/`0x415350` diagnosed and corrected; GOB dispatch/global findings; P2 mutation validation **PASSED**; 207/207 data symbols; COG interpreter full semantic closure; type recovery and application | Current (§64/§69/§70 carry audit corrections) |
+| [droidworks/06-milestone2-integrity-audit.md](droidworks/06-milestone2-integrity-audit.md) | **Milestone 2 integrity audit (read-only):** both reported defects closed; 83/122 symbol-file `_vtbl` declarations are not vtables; 4 mis-aligned function addresses; inventory reconciliation; §64/§69 exemption retracted; address-keyed audit ledger | Current |
 | [symbol-ledger.md](symbol-ledger.md) | Applied Ghidra mutations, verification status, backlogs | Living |
 
 ## Reading order
@@ -55,4 +57,10 @@ executable.** See the Immutable Reference Policy in the project brief.
 
 The OpenJKDF2 checkout was verified **clean** (`git status --porcelain` empty)
 at the recorded revision. No file in it was modified during this research.
-| [05-milestone2-symbols-and-mutation.md](droidworks/05-milestone2-symbols-and-mutation.md) | **Milestone 2 results:** function-name recovery to **1311/1319 (99.4%)**; a real analysis defect (false strings over code at `0x415130`/`0x415350`) diagnosed and corrected, recovering 9 `dwGob_*` functions; GOB dispatch-table and global-state findings; **P2 mutation validation — PASSED** (parameters renamed+retyped, locals and calling convention preserved); 207/207 data symbols renamed and 190 typed; data-type availability audit; consolidated tool-gotchas reference. |
+
+## Current position
+
+**Milestone 2 is complete** as an integrity/reconciliation milestone. The COG interpreter is fully
+characterised, the database has been audited for collateral damage, and both originally reported
+defects are closed. See `droidworks/06-milestone2-integrity-audit.md` for the audit ledger and for
+the five proposed actions awaiting authorization. **Milestone 3 has not been started.**

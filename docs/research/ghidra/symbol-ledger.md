@@ -351,3 +351,47 @@ in the previous pass. This cross-validates the `dw<Class>_<field>` convention us
 4. 6 hook typedefs aliased to `pointer` — pointed-to signatures unrecovered.
 5. `dw_aPartSlotColors` @ `0x53D6B8` still absent from the data listing.
 6. 8 syms functions still without Ghidra boundaries.
+
+---
+
+## Milestone 2 integrity-audit session — **NO MUTATIONS**
+
+This session performed a **read-only** database integrity audit. Nothing was renamed, retyped,
+created, deleted or cleared. Full findings: `droidworks/06-milestone2-integrity-audit.md`.
+
+### Measurements taken (all read-only)
+
+| Inventory | Measured | Reconciles with |
+|---|---|---|
+| Defined-data entries | 13,226 (3,944 named) | — |
+| `symbols_dw.syms` data symbols present in DB | **207 / 207** | 0 name and 0 extent mismatches |
+| `symbols_dw.syms` function symbols | 1,319 | 1,309 exact + 2 deliberate = **1,311** ✓ |
+| Total functions in DB | 3,672 (1,403 named) | — |
+| Declared `_vtbl` arrays | 122 (1,990 slots) | **39 real, 83 not vtables** |
+| Computable-extent arrays | 127 | **0 overlapping** |
+| Strings in `.text` | **0** | false-string repair holding |
+| `CRITICAL_SECTION` instances | 5 | all intact |
+| Program-local types | 18 in `/cog` + `/dw` | all 13 target types present |
+
+### Corrections to previously recorded claims
+
+1. **§64 / §69 local-variable exemption — RETRACTED.** Register/`HASH` storage is not evidence of a
+   meaningless temporary. `0x44AEF0` has real stack slots `local_8`/`local_4` (typed only
+   `undefined4`); `0x44A970` and `0x44A180` each have `local_10 (Stack[-0x10]:16)`, already typed
+   `SithCogStackValue` but never renamed. ~20 locals reclassified **exempt → deferred**.
+2. **"318 syms addresses lack Ghidra functions" — superseded.** Directly measured: **4** function
+   addresses have no Ghidra function, and all four contain genuine x86 code (mis-aligned symbol
+   addresses or code absorbed into a neighbour). The 318 figure's counting method is unrecorded.
+3. **Vtable extents from `symbols_dw.syms` are untrustworthy.** Only 39/122 validate. New standing
+   rule: validate every symbol-file extent against raw binary bytes before applying it.
+
+### "Still open" list above — status after this audit
+
+| Item | Status |
+|---|---|
+| 1. COG opcode dispatch loop not located | **CLOSED** — interpreter at `0x449FC0`–`0x44AD40` |
+| 2. Symbol type codes known only for 0 and 3 | **PARTLY CLOSED** — tags 0–5 established; **type `4` still has no consumer** |
+| 3. `dwGobHandle` fields 1–2, `HostServices` size | **OPEN** — not audited at field level |
+| 4. 6 hook typedefs aliased to `pointer` | **OPEN** |
+| 5. `dw_aPartSlotColors` @ `0x53D6B8` absent | **OPEN** — not re-checked this session |
+| 6. 8 syms functions without Ghidra boundaries | **REVISED** — 4 measured, all with code present |

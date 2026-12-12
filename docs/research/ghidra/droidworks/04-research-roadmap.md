@@ -19,7 +19,29 @@ Three facts from this milestone determine priority:
 
 ## 2. Priority queue
 
-### P1 — Apply the remaining symbol-file data (low risk, high value)
+> **STATUS (Milestone 2 complete).** P1 and P2 below are **DONE** — see
+> `05-milestone2-symbols-and-mutation.md`. P1 delivered 207/207 data symbols; P2 passed the
+> mutation gate and 34 COG functions were enriched. The COG interpreter has since been fully
+> characterised. **The integrity audit in `06-milestone2-integrity-audit.md` supersedes the vtable
+> assumption in P1**: only **39 of 122** symbol-file `_vtbl` declarations are real vtables; the
+> other 83 point at float/data/GUID tables. The remaining queue is in §2.1 below.
+
+### 2.1 Current priority queue (post-audit)
+
+| # | Action | Risk | Authorization |
+|---|---|---|---|
+| 1 | Rename/retype `local_8`, `local_4` @ `0x44AEF0` (`sithCogParse_SymbolByIndex`) | low | requested |
+| 2 | Rename `local_10` @ `0x44A970`, `0x44A180` (already typed `SithCogStackValue`) | low | requested |
+| 3 | Name the 3 remaining symbol-file functions (`0x414E50`, `0x443350`, `0x443910`) | low | requested |
+| 4 | Reconcile `symbols_static_dw.syms` (41 records) — **not yet audited** | low | — |
+| 5 | Re-derive the 83 mis-declared `_vtbl` entries from consumer evidence | **high** | required |
+| 6 | Re-derive the 4 mis-aligned function starts (`0x4082D0`, `0x408420`, `0x422E30`, `0x443960`) | **high** | Milestone 3 |
+| 7 | Complete partial structures: `HostServices` (44 B), `dwAnimBase` (40 B), `dwGobHandle` (12 B) | medium | — |
+
+Items 1–3 are discretionary enrichment deliberately **not** performed, to keep this milestone
+read-only. Items 5–6 must not proceed without independent consumer-level evidence.
+
+### P1 — Apply the remaining symbol-file data (low risk, high value) — **COMPLETE**
 
 - Apply the 207 data symbols from `symbols_dw.syms`, starting with the vtables
   (`dwAnim_vtbl`, `dwWidgetGroup_vtbl`, …). The mechanism is proven:
@@ -116,9 +138,9 @@ subsystem boundaries and initialization order.
 |---|---|---|
 | Exact MSVC version | R2 | UNKNOWN — linker field 5.2 is not a version marker |
 | SmartHeap present? | R2 | Lead **not supported** by evidence; likely incorrect |
-| COG opcode set / encoding | R4 | UNKNOWN — nothing established |
-| COG grammar modified for DW? | R4 | UNKNOWN — natives clearly added |
-| `DAT_00693210` identity/layout | R4 | PROBABLE (COG symbol table), unverified |
+| COG opcode set / encoding | R4 | **RESOLVED** — 31 opcodes `0x00`–`0x1F` fully characterised (`0x1E` absent); see `05-milestone2` §40–§53 |
+| COG grammar modified for DW? | R4 | INFERRED — natives added; `heapnew`/`heapfree`/`heapget`/`heapset` proven **absent** |
+| `DAT_00693210` identity/layout | R4 | **VERIFIED** — `sithCog_GlobalSymbolTable`, typed `SithCogSymbolTable` (16 B) |
 | GOB format & version | R3 | UNKNOWN — anchors located |
 | Renderer: 2D DirectDraw vs 3D | R5 | INFERRED 2D (no D3D import); unconfirmed |
 | Sith engine revision vs JK/MOTS | R1 | UNKNOWN |
@@ -131,10 +153,12 @@ subsystem boundaries and initialization order.
 
 | Blocker | Impact | Mitigation |
 |---|---|---|
-| 318 syms addresses lack Ghidra functions | Those symbols cannot be named or commented | Create functions there (needs authorization for analysis change) or annotate nearest parent |
+| 318 syms addresses lack Ghidra functions | Those symbols cannot be named or commented | **REVISED by the integrity audit:** measured directly, only **4** `symbols_dw.syms` *function* addresses have no Ghidra function at that address (`0x4082D0`, `0x408420`, `0x422E30`, `0x443960`), and all four contain genuine x86 code — they are mis-aligned symbol addresses or code absorbed into a neighbour, not missing analysis. The 318 figure was not re-derived and its counting method is unrecorded. |
 | No PDB / debug info | No original types or line info | Rely on `symbols_dw.syms` + disassembly |
-| Parameter/local mutation untested | Whole enrichment category blocked | P2 experiment above |
+| Parameter/local mutation untested | Whole enrichment category blocked | **RESOLVED** — P2 gate passed; 34 functions enriched and read back |
 | Ghidra `list_imports` truncates at 100 | Incomplete import inventory via MCP | Direct PE parse (done) |
+| **`symbols_dw.syms` extent errors** | 83/122 `_vtbl` declarations are not vtables; `stdBitmapRle_vtbl` carried a bogus `void*[7750]` | Treated as an untrustworthy source for extents; validate every extent against raw binary bytes before use |
+| **`tools.read` 50 KB truncation** | `symbols_dw.syms` is 64,601 B — a single read silently yields 1,198/1,319 functions | Read in slices; never treat a truncated read as complete |
 
 ## 6. Subsystem inventory (from verified name prefixes)
 
@@ -168,3 +192,9 @@ and "modified engine" is **not** established by naming alone.
 | Initial | P1–P6 as listed | Derived from milestone-1 evidence: verified symbol map, no debug info, high-yield COG anchor |
 | Initial | SmartHeap lead downgraded | Static evidence contradicts it; recorded as a correction rather than dropped |
 | Initial | Parameter/local work sequenced *after* data symbols | Capability untested; avoid destructive prototype edits before the name-preservation gate is established |
+| Milestone 2 | P1 and P2 marked complete; new post-audit queue added as §2.1 | 207/207 data symbols applied; mutation gate passed; 34 COG functions enriched |
+| Milestone 2 | COG opcode/encoding and `DAT_00693210` open questions closed as RESOLVED/VERIFIED | Interpreter fully characterised at `0x449FC0`–`0x44AD40`; global symbol table typed |
+| **Integrity audit** | **P1 vtable assumption withdrawn — only 39/122 `_vtbl` declarations are real vtables** | Slot-by-slot validation against raw binary bytes found float/data/GUID tables at the other 83 addresses |
+| **Integrity audit** | "318 syms addresses lack functions" revised to a measured **4**, flagged as counting-method unknown | Direct reconciliation of all 1,319 function symbols |
+| **Integrity audit** | New blocker recorded: `symbols_dw.syms` extents are untrustworthy | Root cause of the `void*[7750]` defect and of the 83 mis-declared vtables |
+| **Integrity audit** | §64/§69 local-variable exemption retracted; ~20 locals reclassified exempt → deferred | `list_function_variables` shows real stack-backed locals; storage class is not exemption evidence |

@@ -146,6 +146,17 @@ table or the shared engine table. Corresponds to OpenJKDF2's
 `sithCog_g_pSymbolTable` by role. Left **unnamed** in Ghidra pending layout
 recovery — naming it now would assert unverified semantics.
 
+> **RESOLVED (Milestone 2).** This is now **VERIFIED**, not PROBABLE. The global has been named
+> `sithCog_GlobalSymbolTable` and typed `SithCogSymbolTable` (16 bytes), and the layout was recovered
+> independently through the interpreter: symbol scope is *index < 0x100 → cog-local table at
+> `cog+0x94`; index ≥ 0x100 → this global table minus `0x100`*, with element stride `0x1C`
+> (`SithCogSymbol`, 28 bytes) and bounds checked against the table count. Resolution is performed by
+> `sithCogParse_SymbolByIndex` @ `0x44AEF0`. Whether it is DW-specific or shared-engine remains
+> **UNKNOWN**; the naming above asserts role only, not provenance.
+
+The interpreter that consumes this table is documented in
+[05-milestone2-symbols-and-mutation.md](05-milestone2-symbols-and-mutation.md) §40–§53.
+
 ## 4. COG diagnostics — behavioral evidence
 
 Extracted verbatim from the binary. These describe the **message dispatch**
@@ -239,11 +250,11 @@ the binary at all.
 
 | Question | Priority | Notes |
 |---|---|---|
-| COG opcode set and encoding | **High** | Nothing established; blocks bytecode disassembly |
-| Grammar comparison vs other Sith titles | **High** | Determines if DW modified the language |
-| `DAT_00693210` layout and identity | High | Blocks symbol-table work |
-| COG bytecode execution model / stack | High | `sithCogExec` not yet located in binary |
-| Script loading path (`cogs` vs `cogscripts`) | Medium | Ties into R3 resource layer |
-| Whether `aiclasses`/`sprites`/`keyframes` are COG | Medium | Separate parsers likely |
-| Full native verb inventory (engine + DW) | Medium | ~34 DW verbs found; engine verbs partially enumerated |
+| COG opcode set and encoding | ~~High~~ **RESOLVED** | 31 opcodes `0x00`–`0x1F` characterised at instruction level; jump table at `0x44AEB8`; `0x1E` is absent (not a switch case). Comparison operand order anchored on asymmetric SUB/DIV. |
+| Grammar comparison vs other Sith titles | **High** | Still open. DW adds natives; `heapnew`/`heapfree`/`heapget`/`heapset` strings exist but have **no** pointer/xref/verb-cluster presence — proven absent. |
+| `DAT_00693210` layout and identity | ~~High~~ **RESOLVED** | `sithCog_GlobalSymbolTable`, `SithCogSymbolTable` (16 B); stride `0x1C`; see §3 above. |
+| COG bytecode execution model / stack | ~~High~~ **RESOLVED** | Interpreter at `0x449FC0`–`0x44AD40`. Value stack 64×16 B at `cog+0x98`, depth at `+0x498`; overflow evicts slot 0, underflow is a non-destructive no-op. Call frames 4×16 B at `+0x50`, depth limit 4 at `+0x90`. |
+| Script loading path (`cogs` vs `cogscripts`) | Medium | Unchanged — ties into R3 resource layer. |
+| Whether `aiclasses`/`sprites`/`keyframes` are COG | Medium | Unchanged — separate parsers likely. |
+| Full native verb inventory (engine + DW) | Medium | ~34 DW verbs found; engine verbs partially enumerated. Native invocation contract established: exactly one argument (the cog instance), return value **discarded** — natives must push results onto the value stack. |
 | `COG_TYPE_VERB == 0` confirmation | Low | Structural inference only |
