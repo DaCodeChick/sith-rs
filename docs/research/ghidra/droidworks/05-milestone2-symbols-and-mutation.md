@@ -1806,3 +1806,133 @@ editing prevented a plausible-but-wrong change.
 **The opcode enum now contains no positional names and no guessed semantics** apart from the
 deliberately absent `0x1E`. Every one of the 21 reachable opcodes has a meaning derived from binary
 evidence.
+
+## 52. Native invocation — arguments, types, return, stack effects
+
+### `sithCog_Op_CallNative` @ `0x44A970`, instruction level
+
+```
+0044a97e: CALL 0x0044a920        ; sithCog_PopValue(cog, &local)   ← POPS
+0044a986: TEST EAX, EAX
+0044a988: JZ   0x0044a9bd        ; bail: underflow
+0044a98a: CMP  dword ptr [ESP+0x4], 0x1
+0044a98f: JNZ  0x0044a9bd        ; bail: type != SYMBOL_REF
+0044a991: MOV  ECX, dword ptr [ESP+0x8]   ; symbol index (payload)
+0044a995: MOV  EDX, dword ptr [ESI+0x94]  ; cog-local symbol table
+0044a99d: CALL 0x00464410        ; sithCogParse_SymbolByIndex
+0044a9a5: TEST EAX, EAX
+0044a9a7: JZ   0x0044a9bd        ; bail: symbol not found
+0044a9a9: MOV  ECX, dword ptr [EAX+0x4]   ; symbol.value.type
+0044a9ac: TEST ECX, ECX
+0044a9ae: JNZ  0x0044a9bd        ; bail: resolved type != VERB
+0044a9b0: MOV  EAX, dword ptr [EAX+0x8]   ; function pointer
+0044a9b3: TEST EAX, EAX
+0044a9b5: JZ   0x0044a9bd        ; bail: null function pointer
+0044a9b7: PUSH ESI               ; sole argument: the cog instance
+0044a9b8: CALL EAX
+0044a9ba: ADD  ESP, 0x4
+```
+
+| Question | Answer | Evidence |
+|---|---|---|
+| **Argument order** | Exactly **one** argument: the cog instance pointer | single `PUSH ESI`; `MOV ESI,[ESP+0x18]` is the sole parameter |
+| **Type handling** | Caller must be `SYMBOL_REF` → symbol → `VERB`; four independent bail conditions | `JZ`/`JNZ` chain above |
+| **Return value** | **Discarded.** `EAX` is never read after `CALL EAX` | no instruction touches EAX before `POP ESI` |
+| **Stack effects** | None imposed by the interpreter. The native receives `cog` and may push/pop the value stack itself | only `PUSH ESI`/`ADD ESP,4` around the call |
+
+**The discarded return value is the significant architectural finding.** A native verb has *no return
+channel through the interpreter* — the only way it can communicate a result to the script is to push
+onto the COG value stack using the `cog` pointer it was handed. That is why the verb set is so
+push-heavy (`vectoradd`, `getparam`, `heapnew`…) and why none of them need a declared result type.
+
+**Correction to earlier work:** §19 recorded this opcode as *peeking* at the operand. It **pops** —
+`0x44a920` is `sithCog_PopValue`, which decrements `cog+0x498`. Superseded here.
+
+## 53. Value-stack overflow and underflow — VERIFIED
+
+### `sithCog_PushValue` @ `0x44A710`
+
+```
+if (cog[0x498] == 0x40) {                    /* FULL: depth == 64 */
+    memmove(cog+0x98, cog+0xA8, 0x3F0);      /* 1008 bytes = 63 × 16 */
+    cog[0x498] = cog[0x498] - 1;             /* 64 → 63 */
+}
+dst = cog + 0x98 + depth*16;
+copy 4 dwords from operand → dst;            /* unconditional 16 bytes */
+cog[0x498] = cog[0x498] + 1;
+```
+
+- Destination is slot 0, source is slot 1 (`cog+0xA8` = `cog+0x98 + 16`), count `0x3F0` = 63 × 16.
+- **Eviction is silent** — no error, no flag. The oldest value is discarded and the stack never
+  exceeds 64 entries. The counter is decremented then re-incremented, so depth stays pinned at 64.
+
+### `sithCog_PopValue` @ `0x44A920`
+
+```
+depth = cog[0x498];
+if (depth < 1) return 0;                     /* XOR EAX,EAX; RET — BEFORE any store */
+cog[0x498] = depth - 1;
+src = cog + 0x98 + (depth-1)*16;
+copy 4 dwords src → out;
+return 1;
+```
+
+The underflow guard uses `CMP EAX,1 / JNC`, and the `return 0` path is reached **before** the depth
+is written. So **underflow is a clean no-op**: the stack is untouched, the depth counter is unmodified,
+and the caller is signalled solely by the zero return value. Every consumer in the VM tests that
+return value before using the buffer.
+
+### Combined contract
+
+| Condition | Behaviour |
+|---|---|
+| push at depth 64 | slot 0 evicted, entries shifted down, new value in slot 63, depth stays 64 |
+| push at depth < 64 | plain write at `depth`, depth++ |
+| pop at depth ≥ 1 | top read, depth--, returns 1 |
+| pop at depth 0 | **no modification**, returns 0 |
+
+A faithful reimplementation must reproduce *silent eviction on overflow* and *non-destructive failure
+on underflow*; neither is an error path a naive implementation would choose.
+
+## 54. `heapnew` / `heapfree` / `heapget` / `heapset` — NEGATIVE RESULT
+
+These four verbs exist as name strings but are **not reachable in this build**.
+
+| Name | Address |
+|---|---|
+| `heapfree` | `0x52C52C` |
+| `heapget` | `0x52C538` |
+| `heapset` | `0x52C540` |
+| `heapnew` | `0x52C548` |
+
+Three independent checks, all agreeing:
+
+1. **Whole-file absolute-pointer scan** for the little-endian 4-byte form of each VA: **0 hits** for
+   all four. The same scan finds a hit for `vectordot` (`0x52A910`), so the method is not blind.
+2. **Ghidra cross-reference analysis** (`get_xrefs_to`) on each address: *"No references found."*
+3. **Absence from the verb pointer cluster** at `0x52A8B4`–`0x52AA20` (91 contiguous entries that all
+   point into the verb-string block): no `heap*` entry.
+
+The strings sit inside a large contiguous block of COG verb names
+(`0x52C400`–`0x52C900`, including `sendmessage`, `activateweapon`, `vectornorm`, `bitset`,
+`printint`, `settimer`, …), so they are genuine verb names from the engine's own vocabulary — but in
+*this executable* nothing resolves to them. Most likely a stripped or conditionally-compiled debug
+surface; that remains a HYPOTHESIS, not a finding.
+
+**Unresolved sub-item, recorded as such:** the geometry of the pointer cluster at `0x52A8B4` is not
+established. Entry deltas are mostly `-12` with some `-8`, and the pointers walk the string block
+*backwards*, but index 1 (`0x52C9F8`) points at four NUL bytes immediately preceding `getthing…` —
+i.e. 4 bytes before the string start — while index 0 points exactly at a string start. My working
+"backward walk over NUL-padded strings" reading is therefore **wrong as stated** and is not asserted
+here. Naming the geometry is not required for the heap conclusion, which rests on checks 1–3.
+
+## 55. Status after this section
+
+**Fully resolved this section:** opcode `0x04`; comparison operand order `0x0F`–`0x13`; native
+argument/return/stack contract; exact overflow and underflow behaviour; heap verbs (negative).
+
+**Still open, with reasons:**
+- Symbol-reference *pointer table* geometry at `0x52A8B4` (§54) — reading disproved, replacement unknown.
+- Value type `4` — no consumer found; every resolution path branches only on 0, 1, 2, 3.
+- Script record beyond the five known offsets.
+- Suspension beyond the `paused` flag (`0x10`): no resume path located independently of message delivery.
