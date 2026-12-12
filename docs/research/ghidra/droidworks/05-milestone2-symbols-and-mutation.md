@@ -1967,3 +1967,141 @@ Two limits recorded rather than worked around:
 5. `SithCogNativeFn` as a real type (blocked by the `create_typedef` parser limitation above).
 6. Backlog unchanged and still deliberately un-invented: `dwWidget`, `dwRect`, `dwAnimBase` completion,
    `HostServices` total size, `dwGobHandle` fields 1–2, the six `dwSith_pfnPrev*` hook signatures.
+
+# Part II — Semantic enrichment (resumed from `e382105`)
+
+## 58. Actual database state found at resume
+
+Inspected rather than assumed. The gap was real and larger than the ledgers implied:
+
+- **Parameters**: nearly all `param_N`; types generic (`int *`, `int`, `undefined4 *`).
+- **Locals**: `iVar1`, `iVar2`, `puVar1` with `HASH:00000000:4` or register storage.
+- **Types**: created but **not applied** — `SithCogStackValue`, `SithCogSymbol`, `SithCogInstance`
+  did not exist as applied parameter types anywhere.
+
+Documented behavioural recovery had **not** produced semantic enrichment. Both claims are now
+corrected in the ledger.
+
+## 59. `SithCogInstance` — new type, and the layout arithmetic that validates it
+
+Built the instance type from the offsets established in §40/§43 and **checked the arithmetic before
+writing the type**:
+
+```
+callFrames_50[4]  : 0x50 + 4*16   = 0x90   → callDepth_90 lands exactly there
+valueStack_98[64] : 0x98 + 64*16  = 0x498  → valueStackDepth_498 lands exactly there
+                        + 4       = 0x49C  → name_49C lands exactly there
+```
+
+Three independent fields each land precisely where the binary says they do. An off-by-one in the frame
+count, entry size, or slot count would break all three simultaneously, so this is a genuine
+cross-check rather than a restatement.
+
+**Declared size 1184 bytes (0x4A0) — deliberately *not* 0x1DB8.** The earlier working note treated
+`0x1DB8` as the instance size. A whole-file scan found **exactly one** occurrence of `0x1DB8` in the
+entire binary, at `0x44CB7C`, as an `add eax, 0x1DB8` — a stride addition, not an allocation size.
+That does not establish `sizeof(instance)`, so the type stops at the last verified field
+(`name_49C`) instead of asserting an unproven extent. The struct therefore describes verified storage
+and makes no claim about the remainder.
+
+## 60. Signatures applied and verified (30 functions)
+
+Every edit read back with `get_function_prototype`; `parameter_count` and `calling_convention` checked
+each time, because the known `__thiscall`/parser traps create spurious parameters.
+
+**Core context and stack (12):** `sithCog_PopValue`, `sithCog_PushCallFrame`, `sithCog_PopCallFrame`,
+`sithCog_ClearValueStack`, `sithCog_FetchOpcode`, `sithCog_RunOpcodeLoop`,
+`sithCog_RunMessageHandler`, `sithCog_PopResolvedValue`, `sithCog_PopValueAsFloat`,
+`sithCog_PopAsNumber`, `sithCog_PopAsPayload`, `sithCog_ResolveValue`.
+
+**Opcode handlers (13):** `Op_PushTyped`, `Op_PushInline12`, `Op_Call`, `Op_JumpIfNonZero`,
+`Op_JumpIfZero`, `Op_Jump`, `Op_AddToSymbolRef`, `Op_IsZeroAndNegate`, `Op_SetSymbolValue`,
+`Op_LogicalOp`, `Op_ArithAndCompare`, `Op_CallNative`, `Op_Return`.
+
+**Symbol and delivery (5):** `sithCog_DeliverMessage`, `sithCogParse_FindSymbol`,
+`sithCogParse_SymbolByIndex`, `sithCogParse_ImportSymbol`, `sithCogYacc_ParseError`.
+
+All 30: `__cdecl` preserved, correct arity, no spurious parameters, names and types applied together.
+
+Two functions previously unnamed are now named and typed:
+- `0x44AB80` → **`sithCog_Op_AddToSymbolRef`** (the opcode `0x04` handler from §51)
+- `0x44A9D0` → **`sithCog_Op_Return`** (traces *"Returned from depth %d"* then calls `PopCallFrame`)
+
+`SithCogOpcode` is applied as the **parameter type** of the three multi-opcode handlers, so the enum
+is now load-bearing rather than decorative.
+
+## 61. Propagation verified at the decompiler — the real proof
+
+Type application is confirmed by what the decompiler prints, not by tool return values.
+
+`sithCog_PushCallFrame` now reads:
+
+```c
+void __cdecl sithCog_PushCallFrame(SithCogInstance *cogInstance)
+{
+  if (cogInstance->callDepth_90 != 4) {
+    cogInstance->callFrames_50[cogInstance->callDepth_90].saved_10        = cogInstance->pc_10;
+    cogInstance->callFrames_50[cogInstance->callDepth_90].savedState_0C   = cogInstance->execState_0C;
+    cogInstance->callFrames_50[cogInstance->callDepth_90].saved_14        = cogInstance->saved_14;
+    cogInstance->callFrames_50[cogInstance->callDepth_90].savedMessageId_38 = cogInstance->messageId_38;
+    cogInstance->callDepth_90 = cogInstance->callDepth_90 + 1;
+  }
+}
+```
+
+`SithCogStackValue` propagated into *caller* locals automatically — `sithCog_Op_SetSymbolValue`
+renders `SithCogStackValue newValue;` and `pSVar2->value.type = newValue.type;`, meaning
+`SithCogSymbol` is applied at the same time. The dispatch loop renders `SithCogOpcode opcode;` with
+typed `switch` cases.
+
+**Verification lesson recorded:** `list_function_variables` still reports those two locals as
+`int (Stack[-0x20]:16)` *after* `set_local_variable_type` succeeded. The decompiler — the actual
+consumer — shows the struct. The listing view reports raw stack storage and is **not** authoritative
+for decompiler variable types. Verified against the decompiler instead.
+
+## 62. New finding: `sithCog_DeliverMessage` argument mapping is scrambled
+
+The five message arguments do **not** map linearly onto the cog argument slots. Verified at
+instruction level in the block at `0x452B6B`–`0x452B91`, which has **no intervening pushes**, so the
+`ESP` offsets are stable and unambiguous:
+
+| parameter | stored at |
+|---|---|
+| `arg3` | `cog+0x2C` |
+| `arg4` | `cog+0x28` |
+| `arg5` | `cog+0x34` |
+| `arg6` | `cog+0x30` |
+| `arg7` | `cog+0x24` |
+
+An earlier reading of the *trace* block appeared to show the same scramble, but that block's offsets
+shift with each `PUSH` and it was the wrong place to conclude from — the stash block above is the
+authority. The mapping is recorded in a program-local comment on the function.
+
+**Consequence for reimplementation:** a message-delivery layer that assumes `argN → slot N` will
+silently pass arguments in the wrong positions. This is exactly the kind of defect that is invisible
+in source review.
+
+Parameters were named `arg3`…`arg7` rather than by destination slot, because the *semantic* role of
+each argument is not established — only where it lands. Inventing roles would have been a guess.
+
+## 63. Global renamed
+
+`0x693210`: `SithCogSymbolTable_00693210` → **`sithCog_GlobalSymbolTable`** (autogenerated
+type-derived name replaced). Verified by re-decompiling `sithCogParse_SymbolByIndex`, which now
+renders `sithCog_GlobalSymbolTable.symbols` and returns `SithCogSymbol *`.
+
+## 64. Enrichment tallies (this session, all read back)
+
+| Category | Inspected | Renamed/Typed | Already correct | Deferred | Blocked |
+|---|---|---|---|---|---|
+| COG functions | 32 | 2 named + 30 retyped | 30 named earlier | 0 | 0 |
+| Parameters | 51 | 51 named + 51 typed | 0 | 0 | 0 |
+| Real locals | 2 | 2 named + 2 typed | 0 | 0 | 0 |
+| Decompiler temporaries | ~20 | 0 | n/a | n/a | n/a |
+| Globals | 1 | 1 | 0 | 0 | 0 |
+| Types applied | 6 | `SithCogInstance`, `SithCogStackValue`, `SithCogSymbol`, `SithCogSymbolTable`, `SithCogCallFrame`, `SithCogOpcode` | — | — | — |
+
+**Zero-change categories with reasons:** *local renaming* is zero for COG functions because the
+remaining autogenerated locals (`iVar1`, `puVar1`, `pvVar3`) all carry `HASH:` or register storage —
+they are merged decompiler temporaries, not program variables, and renaming them would be cosmetic.
+The two genuine 16-byte stack buffers *were* renamed and typed.
