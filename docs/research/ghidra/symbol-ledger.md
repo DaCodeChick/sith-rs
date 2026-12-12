@@ -485,3 +485,46 @@ scratch buffer at `0x53DA08` — deferred.
 ### Zero cross-archive duplicates
 All 5,616 basenames are globally unique, so archive precedence is both absent by design and
 unobservable from shipped data. Two intra-`dwCD.gob` duplicates exist and are resolved first-wins.
+
+---
+
+## Milestone 4 — lifecycle and HostServices
+
+Full detail: `droidworks/08-milestone4-lifecycle-and-hostservices.md`.
+
+### Milestone 3 reconciliation (two claims proved FALSE)
+- S3.1 "every file operation takes the critical section" -> **only `dwGob_Open` and `dwGob_Close`**.
+- S3.7 "all 5,616 basenames globally unique" -> **5,606 distinct, 10 collisions** (3 intra-`dwCD`,
+  7 `dwCD`^`dwHD`). The original test compared full names and missed duplicates under different
+  directories. Colliding pairs often differ in size, so directory-keyed lookup is load-bearing.
+- S6 coverage gap was real: 19 functions still had generic `param_N`; now discharged.
+
+### Lifecycle (VERIFIED)
+`entry` -> `WinMain` -> `dwMain_RunApp` -> `StartOpeningCutscenes` (14 cascading gated steps,
+including `inits_Startup`) -> `do { Window_sub_507090 } while (!dwMain_bQuitRequested)` ->
+`dwMain_ShutdownSubsystems` (reverse order).
+**No cleanup on initialisation failure** -- a verified original defect.
+
+### Three-layer host-service hook chain (VERIFIED)
+1. `dwGob_savedDispatch` @ `0x53E740` + `dwGob_ppSavedDispatch` @ `0x53DA00` (layer snapshot)
+2. `stdGob_hostServices` @ `0x647948`, `stdGob_pHS` @ `0x6479B8`, `stdGob_bInit` @ `0x6479BC`
+3. `dwGob_savedFileOpen` @ `0x53D8EC` / `dwGob_savedFileClose` @ `0x53D90C`, with
+   `FUN_004122D0` installed over slot `0x30` as a path-rewriting wrapper.
+**Hooks are never restored** -- verified non-restoration, not a hypothesis.
+
+### HostServices migration: NOT performed
+The shared 44-byte type is too small, but the full extent is unknown (slots `0x00`-`0x1F`,
+`0x2C`-`0x2F`, `0x50`, `0x58`, `0x5C`-`0x6F` unattributed). Resizing to the 112-byte copy length was
+explicitly prohibited and would require inventing fields. Interim representation retained.
+
+### Mutations applied (all read back; project saved)
+- 5 function renames: `stdGob_Free`, `stdGob_Shutdown`, `stdGob_FreeEntry`, `dwCore_ShutdownPaths`,
+  `dwMain_RunApp`.
+- 21 parameter enrichments (14 `dwGob_*`, 7 `stdGob_*`); zero generic params remain in the subsystem.
+- 2 meaningful locals in `stdGob_FileOpen`; 1 type **blocked** by a tool limitation.
+- 9 global renames (3 path strings corroborated by both log format strings and the teardown frees).
+
+### Lineage
+`stdGob_Shutdown` (`stdGob_bInit = 0`) and `stdGob_Free` match OpenJKDF2 exactly. Divergences: the
+three-layer hook arrangement, `dwGob_critSec`, the 12-slot directory-keyed registry, and
+all-or-nothing init with no failure cleanup.
