@@ -528,3 +528,26 @@ explicitly prohibited and would require inventing fields. Interim representation
 `stdGob_Shutdown` (`stdGob_bInit = 0`) and `stdGob_Free` match OpenJKDF2 exactly. Divergences: the
 three-layer hook arrangement, `dwGob_critSec`, the 12-slot directory-keyed registry, and
 all-or-nothing init with no failure cleanup.
+
+## Milestone 5 (in progress) — no mutations applied yet
+
+Investigative increment; no Ghidra writes performed, so nothing to verify or roll back.
+Findings recorded in `droidworks/09-milestone5-segment-architecture.md`.
+
+Names confirmed **already correct** against behaviour (zero-change, audit verified):
+`dwSegment_Ctor`, `dwSegment_Suspend`, `dwSegment_Resume`, `dwSegment_ResetClock`,
+`dwSegment_GetElapsed`, `dwSegment_Push`, `dwSegment_Pop`, `dwSegment_vtbl`, `dwApp_vtbl`.
+
+Name **contradicted by behaviour** (not renamed — replacement name not yet established):
+`dwSegment_SignalQuit` @ `0x433F00` — sets `dwSegment_bQuit` (`0x53E8AC`) and returns void, yet is
+used as an initialisation gate.
+
+Planned for the next pass (each to be read back after applying): globals `0x53E858` cue-list head,
+`0x53E860` segment-stack base, `0x53E88C` stack depth, `0x53E8AC` quit flag, `0x65BD30` dialog array,
+`0x65BE10` dialog count; types for the 20-byte segment object and 24-byte cue record; virtual
+signatures for slots 2 and 3.
+
+**Correction to a Milestone 4 count:** M4 reported "21 functions enriched" for the resource
+subsystem. That counted *functions*. The individual-parameter count is **39**, and only **16** of the
+21 functions were measured to have generic `param_N` beforehand — the remaining 5 were already named
+and were restated with added types.

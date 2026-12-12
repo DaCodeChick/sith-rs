@@ -210,3 +210,13 @@ and "modified engine" is **not** established by naming alone.
 | **Integrity audit** | "318 syms addresses lack functions" revised to a measured **4**, flagged as counting-method unknown | Direct reconciliation of all 1,319 function symbols |
 | **Integrity audit** | New blocker recorded: `symbols_dw.syms` extents are untrustworthy | Root cause of the `void*[7750]` defect and of the 83 mis-declared vtables |
 | **Integrity audit** | §64/§69 local-variable exemption retracted; ~20 locals reclassified exempt → deferred | `list_function_variables` shows real stack-backed locals; storage class is not exemption evidence |
+### Milestone 5 (in progress)
+
+| Item | Status |
+|---|---|
+| Segment object model, virtual dispatch, idle-only pump, tick clock | **Done — see `09-milestone5-segment-architecture.md`** |
+| Application-mode transition graph (identify the 12 `dwSegment_Ctor` call sites) | Pending |
+| Vtable slots 6 and 7 attribution | Pending |
+| Simulation/presentation coupling | Pending |
+| Segment teardown: `Release`, `InterruptWith`, `RequestAdvance`, `PushAndAdvance`, overlay pair | Pending |
+| HostServices type migration | **Carried forward — still blocked on extent**; two slots (`0x00`, `0x2C`) newly attributed |
