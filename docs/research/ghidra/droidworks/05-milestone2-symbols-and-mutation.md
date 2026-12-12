@@ -1235,3 +1235,108 @@ flow
 
 Value tag dispatch is central: `0` verb, `1` symbol reference, `2` float, `3` int, `4` unknown,
 `5` inline-12. Opcodes `0x05`/`0x06` gate on tag 1, `0x08`–`0x0C` on tags 2/3.
+
+## 37. Control flow and logic — the remaining opcodes
+
+### `sithCog_Op_IsZeroAndNegate` @ `0x44ABC0` (opcodes `0x0D`, `0x0E`)
+
+```c
+case 0x0D: n = sithCog_PopAsNumber(cog);  push({3, (uint)(n == 0.0)});  /* IS ZERO  → int 1/0 */
+case 0x0E: f = sithCog_PopValueAsFloat(cog); push({2, -f});             /* NEGATE   → float  */
+```
+
+### `sithCog_Op_LogicalOp` @ `0x44AC90` (opcodes `0x14`–`0x19`)
+
+Two `sithCog_PopAsNumber` operands, result always typed **3 (int)**:
+
+```c
+case 0x14:  (a != 0 && b != 0) ? 1 : 0;    /* logical AND */
+case 0x15:  (a == 0 && b == 0) ? 0 : 1;    /* logical OR  */
+/* 0x16..0x19 not individually read out */
+```
+
+### The jump family — target fetched **before** the condition
+
+```c
+/* 0x1A  sithCog_Op_JumpIfZero */
+target = sithCog_FetchOpcode(cog);
+cond   = sithCog_PopAsNumber(cog);
+if (cond == 0.0) cog->PC = target;
+
+/* 0x1B  sithCog_Op_JumpIfNonZero */
+target = sithCog_FetchOpcode(cog);
+cond   = sithCog_PopAsNumber(cog);
+if (cond != 0.0) cog->PC = target;
+
+/* 0x1C  sithCog_Op_Jump */
+cog->PC = sithCog_FetchOpcode(cog);
+```
+
+**Fetch ordering matters and is easy to get wrong:** the branch target is read from the instruction
+stream *first*, then the condition is popped from the value stack. Getting this backwards silently
+desynchronises the PC on every conditional branch.
+
+### `sithCog_Op_Call` @ `0x44AAD0` (opcode `0x1F`) — subroutine call
+
+```c
+if ((uint)cog[0x24] < 4) {                       /* call depth limit = 4 */
+    target = sithCog_FetchOpcode(cog);
+    if (target < *(uint)(*cog + 0x28)) {         /* bounds-check the target */
+        FUN_0044A870(cog);                       /* push return address */
+        cog->PC = target;
+    }
+}
+```
+
+A real call/return discipline with:
+
+- a **maximum call depth of 4**,
+- a **return-address stack** maintained by `FUN_0044A870`,
+- **target bounds validation** against the instruction count (the conditional jumps do *not* validate).
+
+This pairs with opcode `0x1D` (`FUN_0044A9D0`, "Returned from depth %d.") as the return path, and
+with `FUN_0044A850`/`FUN_0044A870` seen in the execution-entry state machine.
+
+## 38. Opcode table — current, complete for handled cases
+
+| Opcode | Handler | Meaning | Confidence |
+|---|---|---|---|
+| `0x00` | *(break)* | terminate dispatch loop | **VERIFIED** |
+| `0x01`–`0x03` | `sithCog_Op_PushTyped` | push typed constant | **VERIFIED** mechanism |
+| `0x04` | `FUN_0044AB80` | add payload+number, push tag 1 | **HYPOTHESIS** |
+| `0x05` | `sithCog_Op_CallNative` | invoke native verb | **VERIFIED** |
+| `0x06` | `sithCog_Op_SetSymbolValue` | assign cog variable | **VERIFIED** |
+| `0x07` | `sithCog_Op_PushInline12` | push 12 inline bytes, PC += 3 | **VERIFIED** |
+| `0x08`–`0x0B` | `sithCog_Op_ArithAndCompare` | float + − × ÷ | **VERIFIED** |
+| `0x0C` | `sithCog_Op_ArithAndCompare` | conversion | **CORROBORATED** |
+| `0x0D` | `sithCog_Op_IsZeroAndNegate` | is-zero → int 1/0 | **VERIFIED** |
+| `0x0E` | `sithCog_Op_IsZeroAndNegate` | negate → float | **VERIFIED** |
+| `0x0F`–`0x13` | `sithCog_Op_ArithAndCompare` | comparisons → int 0/1 | **VERIFIED** values; order open |
+| `0x14` | `sithCog_Op_LogicalOp` | logical AND | **VERIFIED** |
+| `0x15` | `sithCog_Op_LogicalOp` | logical OR | **VERIFIED** |
+| `0x16`–`0x19` | `sithCog_Op_LogicalOp` | not individually read | UNKNOWN |
+| `0x1A` | `sithCog_Op_JumpIfZero` | conditional jump (false) | **VERIFIED** |
+| `0x1B` | `sithCog_Op_JumpIfNonZero` | conditional jump (true) | **VERIFIED** |
+| `0x1C` | `sithCog_Op_Jump` | unconditional jump | **VERIFIED** |
+| `0x1D` | `FUN_0044A9D0` | return / unwind | **CORROBORATED** |
+| `0x1E` | — | not present in the dispatch switch | **ABSENT** |
+| `0x1F` | `sithCog_Op_Call` | call, depth limit 4 | **VERIFIED** |
+
+Note `0x1E` does not appear as a case; it falls to `default:` and would be routed to
+`sithCog_Op_ArithAndCompare`, where it matches no inner case and pushes an unmodified type-2 zero.
+That is an observation about the current disassembly, not a claim about intended behaviour.
+
+## 39. Mutations applied (this section)
+
+| Item | Address | Action | Verified |
+|---|---|---|---|
+| `sithCog_Op_IsZeroAndNegate` | `0x44ABC0` | renamed | yes |
+| `sithCog_Op_LogicalOp` | `0x44AC90` | renamed | yes |
+| `sithCog_Op_JumpIfZero` | `0x44AB30` | renamed | yes |
+| `sithCog_Op_JumpIfNonZero` | `0x44AB00` | renamed | yes |
+| `sithCog_Op_Jump` | `0x44AB60` | renamed | yes |
+| `sithCog_Op_Call` | `0x44AAD0` | renamed | yes |
+
+Cumulative COG functions named: **26**. Of the 20 distinct handlers reachable from the dispatch
+switch, **16 now carry semantic names**; the remaining four are `FUN_0044AB80` (opcode 4,
+HYPOTHESIS), `FUN_0044A850`, `FUN_0044A870` and `FUN_0044A1E0`-adjacent helpers.
