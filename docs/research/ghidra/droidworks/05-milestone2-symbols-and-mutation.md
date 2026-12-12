@@ -622,3 +622,82 @@ This is direct evidence for a `dwAnimBase` field offset and supports the previou
 `0x1C` slot. It also demonstrates the value of typing a prototype *before* interpreting locals:
 with `float fps` as a named parameter, the store target became obvious and the false local reading
 disappeared.
+
+## 16. `dwAnimBase` — partial struct, and a `__thiscall` naming trap
+
+### 16.1 Verified field offsets
+
+From `dwAnimBase_Ctor` and `dwAnim_Ctor`:
+
+```c
+dwAnimBase_Ctor(this, pVtbl, msgCode, bLoop):
+    dwWidget_Ctor(this, pVtbl);
+    *(byte  *)(this + 0x10) = 0;
+    *(int   *)(this + 0x14) = msgCode;
+    *(byte  *)(this + 0x18) = bLoop;
+    *(void ***)this         = dwAnimBase_vtbl;
+
+dwAnim_Ctor(...):
+    *(float *)(this + 0x1c) = fps;
+    *(void ***)this         = dwAnim_vtbl;
+```
+
+`dwAnimBase_Ctor` calls `dwWidget_Ctor`, so **`dwAnimBase` derives from `dwWidget`** and the
+`0x00`–`0x0F` region belongs to the base class. Since `dwWidget`'s layout is not yet recovered, the
+struct is declared **partial** with explicit padding and base-class placeholders:
+
+```c
+struct dwAnimBase {
+    void *vtable;          /* 0x00  dwAnim_vtbl / dwAnimBase_vtbl */
+    undefined4 widget_04;  /* 0x04  } dwWidget base - layout UNKNOWN */
+    undefined4 widget_08;  /* 0x08  } */
+    undefined4 widget_0C;  /* 0x0C  } */
+    undefined1 flag_10;    /* 0x10  zeroed in ctor; role unknown */
+    undefined3 pad_11;
+    int     msgCode;       /* 0x14  VERIFIED */
+    undefined1 bLoop;      /* 0x18  VERIFIED */
+    undefined3 pad_19;
+    float   fps;           /* 0x1C  VERIFIED */
+};                         /* 0x20 bytes; true object extent UNVERIFIED */
+```
+
+Only `msgCode`, `bLoop` and `fps` are evidenced. The size `0x20` is the declared extent, **not** an
+established `sizeof`; earlier notes suggesting `0x40` were not re-confirmed this pass.
+
+### 16.2 Regression and its cause (important tool behaviour)
+
+Retyping the first parameter to `dwAnimBase* self` produced a **7-parameter** function:
+
+```
+dwAnim_Ctor(void *this, dwAnimBase *self, undefined4 *pRect, ...)
+```
+
+Under `__thiscall`, Ghidra auto-materialises the hidden `this` argument and only matches it against
+the literal identifier `this`. Supplying any other name (`self`) adds a **second, spurious
+parameter** and shifts every subsequent argument by one slot.
+
+Detected by read-back (`param_count` 6 → 7) before any further work depended on it; corrected by
+naming the first parameter `this`. Post-fix read-back: `param_count = 6`, no `self` in the
+decompilation.
+
+> **Rule:** when setting a prototype on a `__thiscall` function, the hidden-this parameter must be
+> named exactly `this`. Always check `parameter_count` after a prototype change, not just the
+> rendered string.
+
+## 17. Cumulative mutation ledger (this continuation)
+
+| Category | Created | Applied | Verified by read-back |
+|---|---|---|---|
+| Structures | 9 (`dwString`, `dwPoint`, `dwGobHandle`, `HostServices`, `SithCogSymbolValue`, `SithCogSymbol`, `SithCogSymbolTable`, `dwAnimBase`) | 13 globals | yes |
+| Typedefs | 8 (`flex_t`, `cogSymbolFunc_t`, 6 hooks) | 10 globals | yes |
+| Function prototypes | — | 6 | yes |
+| Function renames | — | 11 | yes |
+| Global renames | — | 4 | yes |
+| Local renames/retypes | — | 3 | yes |
+
+### Regressions found and repaired this pass
+
+1. `SithCogSymbolValue` initially 8 bytes → corrected to 16 bytes.
+2. `dwAnim_Ctor` spurious 7th parameter from `self` → repaired to 6.
+
+Both were caught by read-back, not by tool success messages.
