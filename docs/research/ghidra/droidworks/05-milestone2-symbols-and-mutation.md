@@ -889,3 +889,122 @@ Opcodes `0x04`–`0x07`, `0x0D`, `0x0E`, `0x14`–`0x1C`, `0x1F` have identified
 4. Native verb invocation from the VM — how a `type = 0` symbol's function pointer is reached.
 5. Suspension/resumption — the "COG is paused" path and the state machine.
 6. The script record layout (`script+0x24`, `+0x28`, `+0x34`, `+0x38`).
+
+## 25. Message delivery — `sithCog_DeliverMessage` @ `0x452A60`
+
+```c
+if (cog == NULL) return;
+script = *cog;                                  /* cog+0x00 */
+flags  = cog[1];                                /* cog+0x04 */
+
+if ((flags & 2) == 0) {                         /* not disabled */
+    count = *(uint *)(script + 0x30);           /* handler count   */
+    base  = (int *)(script + 0x34);             /* handler table   */
+    /* linear scan, stride 0xC, match message id at entry+0x00 */
+    if (found == count) { if (flags & 1) trace("…ignored.  No handler."); return; }
+    else if ((flags & 0x10) == 0) {             /* not paused */
+        cog[0xf]=0; cog[9]=p7; cog[10]=p4; cog[11]=p3; cog[0xc]=p6; cog[0xd]=p5;
+        cog[0x10]=0; cog[0x11]=0; cog[0x12]=0;
+        if (flags & 1) trace("…received and accepted for execution.");
+        FUN_0044A0E0(cog, found);               /* run handler `found` */
+    }
+    else if (flags & 1) trace("…received but COG is paused.");
+}
+else if (flags & 1) { trace("Disabled, message ignored."); return; }
+```
+
+### Instance flags at `cog+0x04` (VERIFIED from which trace string each bit selects)
+
+| Bit | Meaning |
+|---|---|
+| `0x01` | tracing enabled (gates every `"--Cog …"` message) |
+| `0x02` | cog disabled |
+| `0x10` | cog paused |
+
+### Message-handler table (12-byte entries)
+
+`script+0x30` = count, `script+0x34` = base, stride `0xC`:
+
+| Offset | Role |
+|---|---|
+| `+0x00` | message id (linear-scan match target) |
+| `+0x04` | handler start PC — tested `-1 < value` in `FUN_0044A0E0`, then loaded into the PC |
+| `+0x08` | unexamined |
+
+### PC initialisation
+
+`FUN_0044A0E0` sets `cog[4]` (offset `0x10`, the PC used by `sithCog_FetchOpcode`) **from the handler
+record's `+0x04`**, and `cog[0xE]` (offset `0x38`) from `+0x00` (the message id). So a delivered
+message does not restart the script at zero — it **jumps to the handler's own entry point**, and the
+message id is parked at `cog+0x38` for the script to read.
+
+Message arguments are stashed at `cog+0x24`…`cog+0x34` before execution.
+
+## 26. Symbol references and the two-scope namespace
+
+### `sithCog_ResolveValue` @ `0x44AEF0`
+
+```c
+if (value->type == 1) {                                  /* SYMBOL REFERENCE */
+    sym = sithCogParse_SymbolByIndex(*(cog + 0x94), value->payload);
+    value = sym + 4;                                     /* -> symbol->value */
+}
+if (value->type == 0) {                                  /* VERB / native   */
+    out->type  = 3;                                      /* result is INT   */
+    out->value = *(int *)value->value;                   /* the fn pointer, as an int */
+}
+else { out->type = value->type; out->value = value->value; out->f0C = …; out->f10 = …; }
+```
+
+Two important consequences:
+
+- **The cog's symbol table pointer lives at `cog+0x94`** — distinct from the global table.
+- **A native verb reached as a value yields its function pointer as an integer** (type 3), not a
+  callable. Actual invocation therefore happens elsewhere, after resolution — the call site is still
+  unlocated.
+
+### `sithCogParse_SymbolByIndex` @ `0x464410` — the scope split
+
+```c
+if (index < 0x100) { /* use the caller-supplied (cog-local) table */ }
+else               { index -= 0x100; table = SithCogSymbolTable_00693210.symbols; }
+if (table == NULL || table->count <= index) return 0;
+return table->symbols + index * 0x1c;
+```
+
+**Symbol references encode scope arithmetically:**
+
+| Index range | Namespace |
+|---|---|
+| `0x000`–`0x0FF` | cog-**local** table (max 256 entries) |
+| `>= 0x100` | **global** table (`DAT_00693210`), offset `index - 0x100` |
+
+This explains why `sithCogParse_FindSymbol` had only two callers: runtime resolution goes through the
+*indexed* accessor, not the name lookup. The name lookup is a parse-time concern only.
+
+## 27. Mutations applied (this section)
+
+| Item | Address | Action | Verified |
+|---|---|---|---|
+| `sithCog_DeliverMessage` | `0x452A60` | renamed | yes |
+| `sithCog_ResolveValue` | `0x44AEF0` | renamed | yes |
+| `sithCogParse_SymbolByIndex` | `0x464410` | renamed | yes |
+| `SithCogInstanceFlags` | — | enum (`TRACE`=1, `DISABLED`=2, `PAUSED`=0x10) | yes |
+| `SithCogMessageHandler` | — | struct (12 B: messageId, startPc, field_08) | yes |
+
+## 28. Revised COG status
+
+**Recovered:** dispatch loop, instruction encoding, operand fetch, value stack (layout, capacity,
+eviction), tagged-value types (2=float, 3=int), opcode semantics for `0x00`, `0x01`–`0x03`,
+`0x08`–`0x0C`, `0x0F`–`0x13`, `0x1D`; message delivery and its handler table; the message-entry PC
+jump; instance flags; the two-scope symbol namespace; how natives are represented as values.
+
+**Still open:**
+
+1. The **call site** that actually invokes a resolved native — resolution yields an int, so the call
+   happens after it and has not been located.
+2. Opcode semantics for `0x04`–`0x07`, `0x0D`, `0x0E`, `0x14`–`0x1C`, `0x1F`.
+3. Comparison operand order for `0x0F`–`0x13` (deliberately unresolved rather than guessed).
+4. Suspension/resumption beyond the paused flag; the state machine values 0/1/4.
+5. Script record layout beyond `+0x24`, `+0x28`, `+0x30`, `+0x34`, `+0x38`.
+6. Type `1` value semantics beyond "symbol reference".
