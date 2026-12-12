@@ -558,3 +558,67 @@ worth keeping:
   switch-heavy dispatcher, which argues against a classic bytecode `switch` interpreter in that range.
 
 This is recorded as unfinished work, not as a limitation.
+
+## 13. Local-variable mutation — independently VALIDATED
+
+§4 validated only that a *prototype* mutation preserves locals. That does not exercise the
+local-mutation path, so it was tested separately.
+
+Subject: `dwGob_AllocHandle` (`0x415320`). Both of its locals are **register-stored**, which makes
+this the right place to check storage identity:
+
+```
+before:  dwGobHandle * pdVar1 (EAX:4)     int iVar2 (ECX:4)
+```
+
+| Operation | Result |
+|---|---|
+| `rename_local_variable(iVar2 → slotIndex)` | applied; storage `(ECX:4)` **preserved** |
+| `rename_local_variable(pdVar1 → handle)` | applied; storage `(EAX:4)` **preserved**; type `dwGobHandle *` survived the rename |
+| `set_local_variable_type(slotIndex, "unsigned int")` | **silently did nothing** |
+| `set_local_variable_type(slotIndex, "uint")` | applied; readback `uint slotIndex (ECX:4)` |
+
+**Gotcha (new):** `set_local_variable_type` needs Ghidra's *canonical* type name (`uint`), not the C
+spelling (`unsigned int`). The C spelling is accepted without error and simply has no effect — the
+tool returns a task handle that reports success only on the canonical form. Verify by read-back,
+never by the absence of an error.
+
+Also applied: `dwGob_AllocHandle` return type corrected from `undefined4 *` to `dwGobHandle *`,
+matching what the function actually returns (`&dwGob_aHandles[i].inUse`).
+
+So all three mutation paths are now demonstrated independently:
+**parameters** (`set_function_prototype`), **locals** (`rename_local_variable`,
+`set_local_variable_type`), and **globals/data** (`rename_global_variable`, `set_data_type`), each
+with read-back confirmation and no collateral loss.
+
+## 14. `dw_aPartSlotColors` anomaly — RESOLVED (not a defect)
+
+`0x53D6B8` had been recorded as "absent from the data listing". It is not missing:
+
+```
+set_data_type(address:"0x53D6B8", data_type:"uchar", array_count:10)
+  -> Set data type at 0x53D6B8 to uchar[10]
+```
+
+`list_data_variables` reports **defined** data elements. An all-zero, untyped region has no data
+definition, so it never appeared — its four cross-references
+(`0x4096C4` WRITE, `0x428238`, `0x40E8D3`, `0x40EA58` DATA) were present all along. Applying a type
+creates the definition.
+
+**Generalised lesson:** absence from a "defined data elements" listing is not evidence that an address
+is undefined or unreachable. Cross-references are the reliable existence check.
+
+## 15. Correction to §10.4 / local analysis
+
+While validating local mutation, the decompiled `dwAnim_Ctor` (now with its typed prototype) showed
+that the earlier reading of `local_4` as the `fps` float was **wrong** — `local_4` is SEH scope
+bookkeeping (`0xffffffff` → `0` → `CONCAT31`). The real, newly confirmed fact is:
+
+```c
+*(float *)((int)this + 0x1c) = fps;    /* dwAnimBase field 0x1C = frames-per-second */
+```
+
+This is direct evidence for a `dwAnimBase` field offset and supports the previously hypothesised
+`0x1C` slot. It also demonstrates the value of typing a prototype *before* interpreting locals:
+with `float fps` as a named parameter, the store target became obvious and the false local reading
+disappeared.
