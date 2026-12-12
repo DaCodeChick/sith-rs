@@ -1599,3 +1599,120 @@ Opcode `0x11` (`EQUAL`) is the one comparison whose semantics were already pinne
 
 Remaining gaps are the three listed in §46 items 1, 3, 4 plus the script-record extents — all
 readable from the binary, none blocked.
+
+## 50. Operand ordering for `0x0F`–`0x13` — RESOLVED
+
+Resolved at the instruction level, not from the decompiler, and **anchored on the two asymmetric
+arithmetic opcodes** rather than any commutative one.
+
+### Stack retrieval order
+
+```
+0044ad51: CALL 0x0044a1e0        ; sithCog_PopValueAsFloat — FIRST pop  (top)
+0044ad5e: CALL 0x0044a1e0        ; sithCog_PopValueAsFloat — SECOND pop (deeper)
+0044ad6e: ADD  EAX, -0x8
+0044ad71: CMP  EAX, 0xb
+0044ad74: JA   0x0044aeb2        ; out of range → epilogue
+0044ad7a: JMP  dword ptr [EAX*0x4 + 0x44aeb8]
+```
+
+The switch compiles to a real jump table. Its contents at `0x44aeb8`:
+
+| idx | target | opcode |
+|---|---|---|
+| 0 | `0x44ad81` | `0x08` ADD |
+| 1 | `0x44ad92` | `0x09` SUB |
+| 2 | `0x44ada3` | `0x0A` MUL |
+| 3 | `0x44adb4` | `0x0B` DIV |
+| 4 | `0x44adda` | `0x0C` CONVERT |
+| **5** | **`0x44aeb2`** | `0x0D` → **default/epilogue** |
+| **6** | **`0x44aeb2`** | `0x0E` → **default/epilogue** |
+| 7 | `0x44adf0` | `0x0F` |
+| 8 | `0x44ae18` | `0x10` |
+| 9 | `0x44ae39` | `0x11` |
+| 10 | `0x44ae7b` | `0x12` |
+| 11 | `0x44ae5a` | `0x13` |
+
+**Independent corroboration:** entries 5 and 6 (`0x0D`, `0x0E`) point at `0x44aeb2`, the plain
+epilogue — never reached in normal flow. This matches the dispatcher finding that `0x0D`/`0x0E` are
+routed to a *different* handler (`sithCog_Op_IsZeroAndNegate`), so the compiler still emitted table
+slots for them. Two separate code paths agreeing on the same fact.
+
+### The asymmetric anchor
+
+SUB and DIV are non-commutative, so they fix the operand roles:
+
+```
+0044ad92: FLD  float ptr [ESP + 0x4]     ; ST(0) = second-popped (deeper)
+0044ad96: FSUB float ptr [ESP + 0x1c]    ; ST(0) = ST(0) - [ESP+0x1c]
+```
+`FSUB m` computes `ST(0) = ST(0) - m`, so **result = deeper − top**.
+
+```
+0044adb4: FLD   float ptr [ESP + 0x1c]   ; top
+0044adb8: FCOMP float ptr [0x005201d4]   ; compare against constant
+0044adbe: FNSTSW AX
+0044adc0: TEST  AH, 0x40
+0044adc3: JNZ   0x0044ae9c               ; → result 0
+0044adc9: FLD   float ptr [ESP + 0x4]    ; deeper
+0044adcd: FDIV  float ptr [ESP + 0x1c]   ; deeper / top
+```
+Divisor is the **top**; the zero guard tests the top.
+
+With the conventional push order (push A, then push B), top = B and deeper = A, so SUB = `A − B` and
+DIV = `A / B`. Both asymmetric ops agree.
+
+> **Left operand = the deeper (second-popped) value = the first pushed.**
+> **Right operand = the top (first-popped) value = the last pushed.**
+
+### Comparison decoding
+
+All five share one shape; `0x44ae9c` is `MOV dword ptr [ESP+0xc], 0x0`, the false path:
+
+```
+FLD    [ESP+0x4]        ; ST(0) = A = deeper  (left operand)
+FCOMP  [ESP+0x1c]       ; compare A vs B = top (right operand), pops
+MOV    [ESP+0x8], 3     ; result value type = 3 (int)
+FNSTSW AX
+TEST   AH, <mask>
+Jxx    0x44ae9c         ; → 0
+MOV    [ESP+0xc], 1     ; → 1
+```
+
+Status-word bits within `AH`: `0x01` = C0, `0x04` = C2, `0x40` = C3.
+`FCOMP` condition codes for A vs B:
+
+| relation | C3 | C2 | C0 |
+|---|---|---|---|
+| A > B | 0 | 0 | 0 |
+| A < B | 0 | 0 | 1 |
+| A = B | 1 | 0 | 0 |
+| unordered | 1 | 1 | 1 |
+
+| Opcode | Mask | Test | Jumps to 0 when | Result 1 when | Meaning |
+|---|---|---|---|---|---|
+| `0x0F` | `0x41` (C3\|C0) | `JNZ` | C3 or C0 set | neither set | **A > B** — GREATER |
+| `0x10` | `0x01` (C0) | `JZ` | C0 clear | C0 set | **A < B** — LESS |
+| `0x11` | `0x40` (C3) | `JZ` | C3 clear | C3 set | **A == B** — EQUAL |
+| `0x12` | `0x41` (C3\|C0) | `JZ` | both clear | C3 or C0 set | **A <= B** — LESS_OR_EQUAL |
+| `0x13` | `0x01` (C0) | `JNZ` | C0 set | C0 clear | **A >= B** — GREATER_OR_EQUAL |
+
+All five were checked against the four-row truth table above; every row lands where the pseudocode
+predicted, so the instruction-level reading and the decompiler reading agree independently.
+
+### NaN behaviour (a reimplementation detail)
+
+The flag tests fold "unordered" into specific cases:
+
+- **NaN → true** for `0x10` LESS, `0x11` EQUAL, `0x12` LESS_OR_EQUAL
+- **NaN → false** for `0x0F` GREATER, `0x13` GREATER_OR_EQUAL
+
+`0x11` comparing NaN as *equal* is the classic x87 idiom artefact — a strict IEEE `==` would return
+false. This is observable behaviour of the original engine, not an error in the analysis, and a
+faithful reimplementation must reproduce it.
+
+### Enum updated
+
+`SITHCOG_OP_CMP_0F`…`SITHCOG_OP_CMP_13` replaced with `SITHCOG_OP_GREATER`, `SITHCOG_OP_LESS`,
+`SITHCOG_OP_EQUAL`, `SITHCOG_OP_LESS_OR_EQUAL`, `SITHCOG_OP_GREATER_OR_EQUAL`. These are the last
+positional names left in the opcode enum other than `SITHCOG_OP_PAYLOAD_ADD` (opcode `0x04`).
