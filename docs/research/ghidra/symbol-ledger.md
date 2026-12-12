@@ -307,3 +307,47 @@ Full detail: [`droidworks/05-milestone2-symbols-and-mutation.md`](droidworks/05-
 5. COG interpreter / opcode discovery — not started.
 6. Ghidra project save is not exposed by the MCP server; persistence is assumed from Ghidra's own
    autosave and was **not** independently confirmed.
+
+## Milestone 2 continuation (2026-12-12, second pass)
+
+Detail: `droidworks/05-milestone2-symbols-and-mutation.md` §9–§12.
+
+| Area | Before | After |
+|---|---|---|
+| Deferred `struct_or_other` data symbols | 17 | **0** (all typed) |
+| Program-local structs created | 0 | **8** (`dwString`, `dwPoint`, `dwGobHandle`, `HostServices`, `SithCogSymbol`, `SithCogSymbolValue`, `SithCogSymbolTable`) |
+| Typedefs created | 0 | **8** (`flex_t`, 6 hook types, `cogSymbolFunc_t`) |
+| Signatures applied | 1 (`dwAnim_Ctor`) | **4** (+`sithCog_RegisterFunction`, `sithCogParse_AddSymbol`, `sithCogParse_SetSymbolValue`) |
+| GOB globals named+typed | 0 | **4** |
+| COG functions named | 3 | **7** |
+
+### Structural findings verified by decompiler reproduction
+
+- `dwString` = `{int length; uint capacity; char *buffer;}` (12 B).
+- `dwPoint` = `{short x; short y;}` (4 B).
+- `flex_t` = `float` — proved by decoding `dwCamera_aYawOffsets` to
+  `{0,10,20,40,60,90,110,140,180}` (9 yaw angles, matching `flex_t[9]`).
+- `SithCogSymbol` = 28 B (0x1C), `SithCogSymbolValue` = 16 B; confirmed because the decompiler now
+  regenerates the original `count`/`capacity`/`*0x1C` arithmetic using the named fields.
+
+### Naming-convention confirmation
+
+`dwGob_critSec` sits at `0x6B6240`, exactly the immediate pushed by the `dwGob_Open` thunk recovered
+in the previous pass. This cross-validates the `dw<Class>_<field>` convention used for the four new
+`dwGob_*` globals.
+
+### Corrections to earlier records
+
+- The claim that engine structs "cannot be created" was **wrong**; `create_structure` exists but is
+  unreachable via `api({query:...})` semantic search. Found via a `replace_structure` error message.
+- `SithCogSymbolValue` was initially created as 8 bytes and corrected to 16 bytes.
+
+### Still open
+
+1. COG **opcode dispatch loop not located**; native-verb invocation does not route through
+   `sithCogParse_FindSymbol` (only 2 callers), and the `sithCog.c` region has no large dispatcher.
+2. Symbol type codes known only for `0` (verb) and `3` (import); rest UNKNOWN.
+3. `dwGobHandle` fields 1–2 unproven; `HostServices` total size unproven.
+4. 6 hook typedefs aliased to `pointer` — pointed-to signatures unrecovered.
+5. `dw_aPartSlotColors` @ `0x53D6B8` still absent from the data listing.
+6. 8 syms functions still without Ghidra boundaries.

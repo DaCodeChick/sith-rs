@@ -343,3 +343,218 @@ than leaving it `undefined`, so those 17 are deferred until their structs exist.
 | `list_functions`, `list_strings` | paginate; always loop to the end before counting |
 
 Responses are prefixed with `[Context] …` text before any JSON — parse from the first `{`.
+---
+
+# Milestone 2 continuation — structural recovery and COG types
+
+**Verified:** 2026-12-12, read back from the Ghidra database after each mutation.
+
+## 9. Type-authoring mechanism (was believed blocked; it is not)
+
+The earlier conclusion that "engine structs cannot be created" was **wrong** — it came from probing
+the wrong tools. `set_structure_field` requires a pre-existing struct and `create_typedef` only
+aliases an existing base type, which made structure creation look impossible.
+
+The actual toolchain:
+
+| Task | Tool |
+|---|---|
+| Create a struct from C text | `create_structure({name, c_definition, category})` |
+| Create a struct **and** fix an existing one | `replace_structure({structure_name, c_definition})` |
+| Named alias for an existing type | `create_typedef({name, base_type, category})` |
+| Enumerated values | `create_enum` |
+| Audit | `list_data_types({filter, category})` |
+
+`create_structure` is **not discoverable through `api({query:...})`** — semantic search never
+returned it. It was found only because `replace_structure`'s error message named it. Recorded as a
+tooling discovery, not a capability limit.
+
+Two parser rules found the hard way:
+
+- `set_function_prototype` rejects a return type written `Foo *` (space before `*`) with
+  `Can't parse name: *Foo`. Write `Foo*` with no space; Ghidra normalises to `Foo *` on readback.
+- The same tool still mis-splits on a calling-convention keyword (§4.4).
+
+## 10. All 17 deferred structure-dependent symbols are now typed
+
+### 10.1 `dwString` — VERIFIED end to end
+
+Recovered from three functions, then confirmed by the decompiler reproducing named field access.
+
+| Function | Evidence |
+|---|---|
+| `dwString_CtorDefault` | zeroes 3 dwords → size 12 |
+| `dwString_Assign` | offset 0 incremented per copied char; final store is `buffer[length] = 0` |
+| `dwString_Reserve` | offset 4 compared against `needed+1` → capacity; alloc/realloc via HostServices |
+| `dwString_Free` | frees `param_1[2]` via HostServices, then zeroes all three |
+
+```c
+struct dwString { int length; unsigned int capacity; char *buffer; };  /* 12 bytes */
+```
+
+Applied to `dwPlayer_basePath`, `dwPlayer_name`, `dwPlayer_profileDir`, `dwCore_currentRefFile`,
+`dwCore_workspaceName`. Verification decompile now reads:
+
+```c
+if (dwCore_workspaceName.length != 0) {
+    pcVar5  = dwCore_workspaceName.buffer;
+    pcVar11 = dwCore_workspaceName.buffer + dwCore_workspaceName.length + -1;
+}
+```
+
+**Bonus finding — `HostServices` slot offsets.** `dwString_Reserve`/`dwString_Free` call through a
+service table at `+0x20` (alloc), `+0x24` (free), `+0x28` (realloc).
+
+### 10.2 `dwPoint` — VERIFIED
+
+`dwGuiList_UpdateHoverItem(param_1, dwCursor_pos, _DAT_00541bfa)` passes the two halves as separate
+arguments, and Y lives at `+2`, so the fields are 2 bytes each:
+
+```c
+struct dwPoint { short x; short y; };  /* 4 bytes */
+```
+
+Applied to `dwCursor_pos`; decompiler now reads `dwCursor_pos.x` / `dwCursor_pos.y`.
+Signedness is **INFERRED** (the decompiler's own `(short)` casts), not proven.
+
+### 10.3 `flex_t` = `float` — VERIFIED by decoding the data
+
+`dwCamera_Reset` copies `aYawOffsets[0]` into `curYaw`. Decoding `0x52D608` as IEEE-754 floats
+yields exactly:
+
+```
+0, 10, 20, 40, 60, 90, 110, 140, 180
+```
+
+Nine camera yaw angles in degrees — matching `flex_t[9]` precisely. `aPitchOffsets` decodes to
+`0, -40, -50, -60, …`, consistent with `flex_t[8]`. This is the strongest kind of evidence here:
+the element count implied by the symbol file and the decoded values agree independently.
+
+### 10.4 The six `dwSith_pfnPrev*` hooks
+
+These are function-pointer slots, not structs. Hook chaining is confirmed by a save/restore pair:
+
+```c
+/* dwSith_Startup */
+dwSith_pfnPrevMaterialLoader = FUN_00481b00(0);          /* setter with 0 returns previous */
+dwSith_pfnPrevModel3LoadHook = rdModel3_SetLoadEntryHook(0);
+...
+/* dwGuiInGame_StartMission */
+FUN_00481b00(dwSith_pfnPrevMaterialLoader);              /* restore */
+rdModel3_SetLoadEntryHook(dwSith_pfnPrevModel3LoadHook);
+```
+
+Typedefs created and applied. They are aliased to `pointer` because the **pointed-to signatures are
+not yet recovered** — this is deliberately weaker than the surrounding work and is recorded as such
+rather than dressed up with invented parameter lists.
+
+### 10.5 `HostServices` — partial by design
+
+Statically all-zero (a runtime-populated table), so only the three offsets proven by call sites are
+declared; the leading region is an explicit padding field:
+
+```c
+struct HostServices { unsigned int pad_0x00[8]; void *pfnAlloc; void *pfnFree; void *pfnRealloc; };
+```
+
+Total size is **not** established. A separate table at `DAT_005428B4` exposes the same `+0x10`
+(abort/log) and `+0x20` (alloc) slots, suggesting a shared service-vtable convention.
+
+## 11. GOB subsystem enrichment — applied, not just documented
+
+| Address | Name | Type | Evidence |
+|---|---|---|---|
+| `0x53DA00` | `dwGob_ppSavedDispatch` | `pointer` | `= &dwGob_savedDispatch` in `dwGob_Startup` |
+| `0x53DB10` | `dwGob_aHandles` | `dwGobHandle[256]` | 12-byte scan stride, bound `0x53E710` |
+| `0x53E710` | `dwGob_apArchives` | `pointer[12]` | intern loop bound `0x53E740`; freed in `Shutdown` |
+| `0x53E740` | `dwGob_savedDispatch` | `undefined4[28]` | 28-dword copy of the incoming handler table |
+
+Naming follows the engine's own `dw<Class>_<field>` convention, confirmed against `dwGob_critSec`
+— which sits at `0x6B6240`, precisely the immediate pushed by the `dwGob_Open` thunk
+(`push 0x6B6240`) recovered in §2.
+
+`dwGobHandle` is **partial**: only the first dword is proven (a zero test selects a free slot).
+Verified decompile after applying:
+
+```c
+pdVar1 = dwGob_aHandles;
+do {
+    if (pdVar1->inUse == 0) return &dwGob_aHandles[iVar2].inUse;
+    pdVar1 = pdVar1 + 1;                      /* now a 12-byte struct stride, not +3 dwords */
+} while ((int)pdVar1 < 0x53e710);
+```
+
+## 12. COG scripting — types and module map
+
+### 12.1 Source modules located via embedded build paths
+
+| Module | Path string | Code referencing it |
+|---|---|---|
+| `sithCog.c` | `0x52B5F8` | `0x452446`, `0x452484`, `0x452DDC`, `0x452E68` |
+| `sithCogParse.c` | `0x52D4F8` | `0x4641B7`, `0x4642CD` |
+| `sithCogYacc.c` | `0x52FA04` | `0x47B4A2` |
+
+This independently re-confirms the original build tree `D:\droids\src\sith\Cog\`.
+
+### 12.2 Symbol table layout — recovered and verified
+
+From `sithCogParse_AddSymbol`: capacity test, `count`-scaled indexing by `0x1C`, and a name store at
+`entry[6]`.
+
+```c
+struct SithCogSymbolTable { SithCogSymbol *symbols; undefined4 field_04; unsigned int count; unsigned int capacity; };
+struct SithCogSymbolValue { int type; void *value; undefined4 field_0C; undefined4 field_10; };  /* 16 bytes */
+struct SithCogSymbol      { undefined4 field_00; SithCogSymbolValue value; undefined4 field_14; char *name; };  /* 28 = 0x1C */
+```
+
+`SetSymbolValue` writes four dwords at `+0x04…+0x10`, which is why the value struct is **16 bytes**;
+an initial 8-byte guess was wrong and was corrected with `replace_structure`.
+
+Applied to `DAT_00693210`. The decompiler now reproduces the original arithmetic with named fields,
+which is the real proof that the layout is right:
+
+```c
+uVar5  = pTable->count;
+if (pTable->capacity <= uVar5) { /* "No space for COG symbols" */ }
+pSVar1 = pTable->symbols + uVar5;
+pTable->count = uVar5 + 1;
+pSVar1->name  = (char *)pbVar3;
+```
+
+### 12.3 Functions identified and renamed (all read back)
+
+| Address | Name | Basis |
+|---|---|---|
+| `0x452420` | `sithCog_InitSymbolTable` | allocates `symbols`; abort string `"Could not allocate COG symbol table"`, `sithCog.c:118` |
+| `0x4643C0` | `sithCogParse_FindSymbol` | name→symbol lookup; only 2 callers |
+| `0x47B480` | `sithCogYacc_ParseError` | prints `"PARSER: %s line %d"`, `sithCogYacc.c:406` |
+| `0x465530` | `sithCogParse_ImportSymbol` | finds in global table, re-adds to a target table |
+
+### 12.4 Symbol type codes
+
+`sithCog_RegisterFunction` stores `type = 0` for natives; `sithCogParse_ImportSymbol` stores
+`type = 3`. These two are **VERIFIED**; the rest of the enumeration is **UNKNOWN** and deliberately
+not invented.
+
+### 12.5 Other COG runtime facts
+
+- `sithCog_InitSymbolTable` allocates `0x200` bytes for the symbol array and a separate `0x100`
+  allocation into `DAT_005426F0`.
+- `FUN_00452D90` (`sithCog.c:847`, `"Memory alloc failure initializing…"`) allocates
+  `n * 0x1DB8` bytes (7608 per instance) into `instance + 0x14C`, then loops over
+  `((n * 0x3B7) & 0x1FFFFFFF) << 1`. `0x1DB8 = 951 * 8`, hinting at 951 eight-byte slots per
+  instance — **HYPOTHESIS**, not yet confirmed.
+- `sithCog_RegisterFunction`'s documented signature existed only as a Ghidra comment from
+  Milestone 1; it is now an **applied** prototype.
+
+### 12.6 Not yet found
+
+The **opcode dispatch loop / instruction interpreter** has not been located. Two negative results
+worth keeping:
+
+- The symbol lookup (`sithCogParse_FindSymbol`) has only two callers, so native-verb invocation does
+  **not** route through it at dispatch time.
+- The `sithCog.c` region (`0x451000`–`0x452900`) is composed of small functions, not a large
+  switch-heavy dispatcher, which argues against a classic bytecode `switch` interpreter in that range.
+
+This is recorded as unfinished work, not as a limitation.
