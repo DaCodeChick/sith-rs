@@ -1432,3 +1432,113 @@ Cumulative COG functions named: **29**.
    frame; `FUN_0044A8D0` has not been read.
 6. Script record beyond `+0x24`/`+0x28`/`+0x30`/`+0x34`/`+0x38`.
 7. Value type `4` meaning.
+
+## 43. Return path and the execution state machine (closes §42 items 4–5)
+
+### `sithCog_PopCallFrame` @ `0x44A8D0` — the return
+
+```c
+d = *(cog + 0x90);
+if (d == 0) { cog[0x0C] = 0; return; }        /* nothing to return to → state IDLE */
+frame = cog + (d - 1) * 0x10 + 0x50;
+cog[0x0C] = frame[+0x04];                     /* execution state  */
+cog[0x10] = frame[+0x00];                     /* program counter  */
+cog[0x14] = frame[+0x08];
+cog[0x38] = frame[+0x0C];                     /* message id       */
+*(cog + 0x90) = d - 1;
+```
+
+The offsets reconcile exactly with `sithCog_PushCallFrame`: reading
+`iVar2 + 0x44` where `iVar2 = d*0x10 + cog` is `cog + d*16 + 0x44` = `(d-1)`-frame base `+0x04`.
+**Every field pushed is restored to the offset it came from** — push/return are exact inverses, which
+independently validates the frame layout derived in §40.
+
+**Halt semantics:** returning with an empty call stack sets execution state to **0 (IDLE)**. That is
+how a COG script finishes.
+
+### `sithCog_RunMessageHandler` @ `0x44A0E0` — entry and state machine
+
+```c
+rec = script + handlerIdx * 0xC;
+if (*(script + 0x38 + handlerIdx*0xC) > -1) {          /* handler.startPc valid */
+    if (state == 0) {
+        sithCog_ClearValueStack(cog);                   /* cold start */
+    } else {
+        if (state == 1) state = 4;                      /* RUNNING → NESTED */
+        sithCog_PushCallFrame(cog);                     /* save context    */
+    }
+    cog[0x10] = *(rec + 0x38);                          /* PC     = handler.startPc   */
+    cog[0x38] = *(rec + 0x34);                          /* msgId  = handler.messageId */
+    /* trace "Cog %s: execution started." if flag bit0 */
+    sithCog_RunOpcodeLoop(cog);
+    if (state == 4) state = 1;                          /* NESTED → RUNNING */
+}
+```
+
+### Execution states — VERIFIED
+
+| State | Meaning | Evidence |
+|---|---|---|
+| `0` | **IDLE / halted** | set on return with an empty call stack; cold-start path clears the value stack |
+| `1` | **RUNNING** | the dispatch loop's continuation condition; top-level state |
+| `4` | **NESTED** | set when re-entering while already running; reverted to 1 afterwards |
+
+State `4` is a transient marker distinguishing "a message handler invoked another handler" from
+"top-level execution" — it suppresses the second `PushCallFrame` state rewrite and is unwound on
+exit.
+
+`SithCogExecState` enum recreated with these three names.
+
+## 44. Final COG execution model
+
+```
+DeliverMessage(cog, msgId, args…)
+  │  scan script+0x34 handler table (stride 0xC) for msgId
+  │  honour flags: bit1 disabled, bit4 paused, bit0 tracing
+  │  stash args at cog+0x24..0x34
+  ▼
+RunMessageHandler(cog, handlerIdx)
+  │  state 0 → ClearValueStack      (cold start)
+  │  state 1 → state=4, PushCallFrame
+  │  PC ← handler.startPc ; msgId ← handler.messageId
+  ▼
+RunOpcodeLoop(cog)                      while (state == RUNNING)
+  │   op ← FetchOpcode()               instrs[PC++]; 0x1D if out of range
+  │   switch(op) → 20 handlers
+  │
+  │   data     0x01-0x03 push typed const, 0x07 push inline-12 (PC+=3)
+  │   numeric  0x08-0x0C float arith, 0x0E negate
+  │   logic    0x0D is-zero, 0x14 AND, 0x15 OR, 0x0F-0x13 comparisons → int
+  │   branch   0x1A/0x1B conditional (target fetched BEFORE condition), 0x1C goto
+  │   call     0x1F Call (depth limit 4, PushCallFrame, bounds-checked target)
+  │   return   0x1D → PopCallFrame  (empty stack ⇒ state IDLE)
+  │   native   0x05 CallNative  → symbol(table@cog+0x94, idx) → verb fn(cog)
+  │   store    0x06 SetSymbolValue → write 16-byte value into symbol
+  │   halt     0x00 breaks the loop
+  ▼
+value stack: base cog+0x98, 64×16B, depth cog+0x498, oldest evicted on overflow
+call stack : base cog+0x50,  4×16B, depth cog+0x90
+tags       : 0 verb, 1 symbol-ref, 2 float, 3 int, 4 ?, 5 inline-12
+```
+
+## 45. Mutations applied (this section)
+
+| Item | Address | Action | Verified |
+|---|---|---|---|
+| `sithCog_PopCallFrame` | `0x44A8D0` | renamed | yes |
+| `sithCog_RunMessageHandler` | `0x44A0E0` | renamed | yes |
+| `SithCogExecState` | — | recreated: IDLE=0, RUNNING=1, NESTED=4 | yes |
+
+**Cumulative: 31 COG functions semantically named**, 13 program-local COG/DW types created.
+
+## 46. Remaining COG gaps (final, honest)
+
+1. Opcode `0x04` — HYPOTHESIS only.
+2. Opcodes `0x16`–`0x19` — handler shared with verified AND/OR; individual cases unread.
+3. Comparison operand order for `0x0F`–`0x13`.
+4. Value type `4` meaning.
+5. Script record beyond the five known offsets.
+6. Opacity of `FUN_0044A260`'s rounding in numeric contexts for any opcode that consumes it.
+
+Items 1–5 are unfinished work with a clear path (read the remaining handler bodies); none is a tool
+limitation.
