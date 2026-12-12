@@ -162,7 +162,14 @@ r = dwGob_IsGobPath(path) ? dwGob_OpenFromGob(path, mode)
 LeaveCriticalSection(&dwGob_critSec);
 ```
 
-**Every** file operation in the engine passes through this critical section.
+~~**Every** file operation in the engine passes through this critical section.~~
+
+> **CORRECTED (Milestone 4).** The sentence above is **false** and is retained only for provenance.
+> A scan of all eleven `dwGob_*` entry points found `EnterCriticalSection` in exactly **two** —
+> `dwGob_Open` and `dwGob_Close`. `dwGob_Eof`, `dwGob_Tell`, `dwGob_Seek`, `dwGob_Read`,
+> `dwGob_Gets`, `dwGob_Write` and `dwGob_Printf` take **no** lock. Only the *open* path is
+> serialised, not "every file operation". §4.4 was right and §3.1 contradicted it; §4.4 is the
+> authoritative statement.
 
 ### 3.2 Archive-vs-loose decision (`dwGob_IsGobPath` @ `0x414EA0`)
 
@@ -262,9 +269,37 @@ basenames —
 Index 121/122 are retained. (The payloads being identical means the choice is not externally
 observable, but the rule itself is proven by the guard.)
 
-**Across archives there are ZERO duplicate names** — all 5,616 basenames are globally unique.
+> **CORRECTED (Milestone 4).** The claim below is **false** on two counts and is retained only for
+> provenance. The original test compared **full names**, not basenames, so it could not detect
+> duplicates whose directory prefixes differ.
+
+~~**Across archives there are ZERO duplicate names** — all 5,616 basenames are globally unique.
 Consequently *archive* precedence is not merely absent by design; it is also **unobservable** from
-the shipped data, and no inventory-based corroboration is possible.
+the shipped data, and no inventory-based corroboration is possible.~~
+
+**Corrected measurement, keyed on the basename actually used as the hash key:**
+
+| Archive | entries | duplicate full names | duplicate **basenames** |
+|---|---|---|---|
+| `dwMin.gob` | 268 | 0 | 0 |
+| `dwCD.gob` | 3,986 | 2 | **3** |
+| `dwHD.gob` | 1,354 | 0 | 0 |
+| `dwStream.gob` | 8 | 0 | 0 |
+
+- **Within `dwCD.gob` there are 3 basename collisions, not 2.** The third, `grate_fl.mat`, was
+  invisible to the full-name test because the two copies live under *different* directories —
+  `mission\3do\mat\grate_fl.mat` (index 1341) and `mission\mat\grate_fl.mat` (index 2135),
+  both 16,524 bytes. Since the hash key is the basename, **these two collide in the live lookup**,
+  and index 1341 wins.
+- **Across archives there are 7 basename collisions**, all between `dwCD.gob` and `dwHD.gob`
+  (`1psbat01.3do`, `2psbat01.3do`, `3psbat01.3do`, `gray.mat`, `psbatbd.mat`, `psbatbk.mat`,
+  `red.mat`). No name appears in more than two archives, and none in all four.
+- Totals: **5,616 entries, 5,606 distinct basenames, 10 collisions.**
+
+This *strengthens* rather than weakens the resolution conclusion: the colliding pairs frequently
+differ in **size and payload** (`1psbat01.3do` is 9,657 B in `dwCD.gob` but 9,596 B in `dwHD.gob`),
+so basename resolution would be genuinely ambiguous if it ever crossed archives. The directory-keyed
+model with no cross-archive search is therefore **load-bearing**, not incidental.
 
 ### 3.8 Handle allocation (`dwGob_AllocHandle` @ `0x415320`)
 
@@ -378,6 +413,39 @@ decompilation (`stdGob_Load(…, 0x40, 0)` replacing `FUN_005026f0`). Project sa
 
 **Structure fields renamed** (2): `dwGobHandle.field_04 → bTextMode`, `field_08 → pHandle`.
 
+### 6.1 Parameter and meaningful-local enrichment (added Milestone 4)
+
+> **Reconciliation note.** §6 above recorded prototypes but not the parameter/local obligations,
+> which made it look as though nothing had been enriched. Inspection of the database showed the
+> four prototype functions *did* carry correctly named and typed parameters, while **19 further
+> functions in this subsystem still had generic `param_N`**. Those have now been completed. This is
+> a documentation-coverage gap in §6, not evidence that mutations were skipped — but the underlying
+> enrichment obligation was genuinely outstanding and is now discharged.
+
+**Parameters — 21 functions changed and verified** (each prototype names *and* types its parameters):
+14 in the `dwGob_*` layer (`dwGob_Open`, `OpenFromGob`, `OpenOsFile`, `LoadArchive`, `Close`, `Eof`,
+`Tell`, `Seek`, `Read`, `Gets`, `Write`, `Printf`, `IsGobPath`, `Startup`) and 7 in the `stdGob_*`
+layer (`stdGob_Startup`, `FileClose`, `FileSeek`, `FileTell`, `FileEOF`, `FileRead`, `FileGets`).
+All were re-read after the edit; **zero generic `param_N` remain** in the subsystem.
+
+Already correct before this session (3): `stdGob_LoadEntry`, `stdGob_FileOpen`, `stdGob_Load` —
+their parameters were supplied by the Milestone 3 prototypes.
+
+**Meaningful locals — 2 changed and verified** in `stdGob_FileOpen` @ `0x502AF0`:
+`local_80 → nameBuffer` (`Stack[-0x80]:127`) and `local_1 → nameBufferNul` (`Stack[-0x1]:1`),
+identified from the `_strncpy(dest, aName, 0x7F)` + explicit terminator pattern that precedes the
+lowercase-and-hash sequence.
+
+**Blocked (1):** giving `nameBuffer` the array type `char[127]`. `set_local_variable_type` accepts
+the call but does not persist an array type on this decompiler variable; four spellings
+(`char[127]`, `byte[127]`, `char [127]`, `uchar[127]`) all left it reported as `unknown`. The name
+is applied and verified, and the 127-byte extent is visible in the storage listing, but the **type
+could not be applied**. Recorded as blocked, not complete.
+
+**Non-applicable:** `dwGob_AllocHandle` has no parameters and no meaningful locals. Across the
+subsystem the remaining variables are decompiler temporaries and `extraout_*` values, classified
+individually rather than by storage class.
+
 **Globals corrected** (4 autogenerated labels replaced; types applied *before* naming so the
 regenerated label could be overwritten, then read back):
 
@@ -444,8 +512,11 @@ target binary.
 5. **Malformed-archive behaviour beyond signature/version.** The reader does not validate offsets,
    ordering or EOF; a corrupt directory yields out-of-range reads with no check. Documented as
    observed, not as an enforced constraint.
-6. **`dwGob_Write` / `dwGob_Printf`** on a GOB resource handle — write semantics into an archive are
-   not expected but were not investigated.
+6. ~~**`dwGob_Write` / `dwGob_Printf`** on a GOB resource handle~~ — **RESOLVED (Milestone 4).**
+   `dwGob_Write` @ `0x415570` branches only on `inUse == 1` and **returns 0 for an archive-backed
+   handle** (`inUse == 2`); it never touches the archive. Writes to a GOB resource are therefore a
+   silent no-op returning success, not an error. `dwGob_Printf` formats into the shared 260-byte
+   `dwGob_pathScratch` and forwards to `dwGob_Write`, so it inherits the same no-op behaviour.
 7. **`HostServices` overall extent** — the file-op block `0x30…0x58` is proven; the full struct
    remains partially characterised and must not be assumed complete.
 
