@@ -491,6 +491,12 @@ Stated explicitly so that no reader infers unrestricted integrity from this audi
 7. **Debug ring-buffer stride, `0x52A8B4` pointer-cluster geometry, value type `4`, script-record
    extents beyond `+0x38`, and the `SithCogNativeFn` typedef** — all remain as previously recorded
    open items; this audit neither advanced nor closed them.
+8. **Only 4 of the 34 functions enriched in Milestone 2 were re-sampled** for the local-variable
+   re-assessment in A7 (`0x44A970`, `0x44AEF0`, `0x44A180`, `0x44A0E0`). The §64/§69 retraction is
+   therefore established on a **sample, not on all 34**. The remaining 30 have not been individually
+   re-checked for real stack-backed locals; the retraction is conservative (it widens the set of
+   deferred locals rather than narrowing it), so it cannot understate the backlog — but the exact
+   count of affected locals beyond the 5 identified is **unknown**.
 
 **Therefore:** this audit supports the claim *"no further collateral damage from prior mutations was
 found in the audited scope"*, and **not** the claim *"the database is error-free"*. The 83
