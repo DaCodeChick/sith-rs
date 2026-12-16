@@ -55,8 +55,8 @@ executable.** See the Immutable Reference Policy in the project brief.
 
 | Reference | Location | Revision | Policy |
 |---|---|---|---|
-| OpenJKDF2 | `/Users/schala/Documents/GitHub/OpenJKDF2` | `08ebbaa0e5b0c25f57972802c9965fd0e89f379c` | Read-only; never modified, committed, or auto-updated |
-| DroidWorks game corpus | `/Users/schala/Downloads/Star Wars - DroidWorks` | see foundation doc | Read-only research material |
+| OpenJKDF2 | `~/Documents/GitHub/OpenJKDF2` | `08ebbaa0e5b0c25f57972802c9965fd0e89f379c` | Read-only; never modified, committed, or auto-updated |
+| DroidWorks game corpus | `~/Downloads/Star Wars - DroidWorks` | see foundation doc | Read-only research material |
 
 The OpenJKDF2 checkout was verified **clean** (`git status --porcelain` empty)
 at the recorded revision. No file in it was modified during this research.

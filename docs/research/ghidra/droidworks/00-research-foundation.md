@@ -7,7 +7,7 @@ Target identity, corpus inventory, provenance, and Ghidra analysis baseline.
 | Property | Value | Evidence |
 |---|---|---|
 | File | `DroidWorks.exe` | Ghidra open-program list |
-| Path | `/Users/schala/Downloads/Star Wars - DroidWorks/extracted/DroidWorks.exe` | Ghidra |
+| Path | `~/Downloads/Star Wars - DroidWorks/extracted/DroidWorks.exe` | Ghidra |
 | SHA-256 | `b72a09c41699429118d184303a412897fb5c7f8e95ba61e4c64c4b797617e346` | `shasum -a 256` |
 | Size | 1,299,968 bytes | `ls -l` |
 | Format | Portable Executable (PE32) | Ghidra + PE header parse |
@@ -74,7 +74,7 @@ discussed in the lineage document.
 
 ## 3. Research corpus inventory
 
-Root: `/Users/schala/Downloads/Star Wars - DroidWorks/`
+Root: `~/Downloads/Star Wars - DroidWorks/`
 
 ### Disc images and archives
 
@@ -121,7 +121,7 @@ expectations and corpus contents.
 
 ### OpenJKDF2
 
-- Location: `/Users/schala/Documents/GitHub/OpenJKDF2`
+- Location: `~/Documents/GitHub/OpenJKDF2`
 - **Revision used: `08ebbaa0e5b0c25f57972802c9965fd0e89f379c`**
 - Subject: *"Fix crash, experimental lighting stuff"* (2026-12-06)
 - Working tree: **clean** (verified with `git status --porcelain`)

@@ -5,7 +5,7 @@ verification status. Companion to `droidworks/01-engine-lineage.md`.
 
 **Target:** `DroidWorks.exe`, SHA-256 `b72a09c4…17e346`, PE32 x86:LE:32,
 image base `0x00400000`.
-**Ghidra project:** `/Users/schala/Documents/dw.gpr` (saved, `saved_files: 1`).
+**Ghidra project:** `~/Documents/dw.gpr` (saved, `saved_files: 1`).
 
 ## 1. Session summary
 
